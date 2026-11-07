@@ -1,7 +1,7 @@
 # Shared experiment settings. Edited by the integration owner; others propose changes via PR.
 experiment_id: pilot
 adapter: mock               # switch to "tls.adapter:execute_handshake" once Person 2's adapter lands
-network_mode: netns         # "netns" = real impairment + capture (needs root); "none" = local dev only
+network_mode: netns
 output_root: data/raw
 seed: 20261107              # fixes the run order shuffle
 repeats: 5                  # pilot size; choose final repeats from pilot variability
