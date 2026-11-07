@@ -3,9 +3,7 @@ import subprocess
 
 import pytest
 
-from experiment.config import ExperimentSettings, NetworkSettings
 from experiment.network import NetworkEnvironment, Topology
-from experiment.process import Executor
 from experiment.runner import RunDirectoryExists, execute_run, run_many
 from tests.conftest import FakeExecutor
 
