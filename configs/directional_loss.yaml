@@ -1,0 +1,7 @@
+# Supplementary directional experiment: 4 configurations x 2 directions = 8 cells.
+# Keep secondary to the primary matrix; run only after the primary pipeline is stable.
+kind: directional
+key_exchanges: [X25519, X25519MLKEM768]
+handshake_modes: [direct, forced_hrr]
+loss_rate_percent: 3
+loss_directions: [client_to_server, server_to_client]

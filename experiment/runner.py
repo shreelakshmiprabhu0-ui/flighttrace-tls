@@ -1,0 +1,324 @@
+"""Run orchestrator: one run = one self-contained directory (manifest, PCAPs, logs, status).
+
+Status values written to run_manifest.json:
+    running      written first, so a hard crash still leaves evidence
+    completed    the run executed and the adapter returned a result (the TLS outcome,
+                 including a failed handshake, is recorded in ``tls_validation``)
+    error        infrastructure/adapter/capture problem; the run is NOT usable data
+    interrupted  Ctrl-C / SIGTERM
+    dry_run      commands were printed, nothing executed (returned only, never written)
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+import os
+import platform
+import signal
+import sys
+import threading
+import time
+import traceback
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
+
+from . import environment_check
+from .capture import PacketCapture
+from .config import ConfigError, ExperimentSettings, validate_run_config
+from .network import NetworkEnvironment
+from .process import Executor
+
+Adapter = Callable[[Dict[str, Any], str], Dict[str, Any]]
+
+ARTIFACT_NAMES = {
+    "client_pcap": "client.pcap",
+    "server_pcap": "server.pcap",
+    "client_log": "client.log",
+    "server_log": "server.log",
+    "tls_keylog": "tls.keys",
+}
+EXPECTED_ADAPTER_KEYS = ("handshake_completed", "validation_passed")
+
+
+class RunDirectoryExists(ConfigError):
+    pass
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def load_adapter(spec: str) -> Adapter:
+    """'mock' or 'package.module:function' (default function: execute_handshake)."""
+    if spec == "mock":
+        from .mock_adapter import execute_handshake
+        return execute_handshake
+    mod_name, _, fn_name = spec.partition(":")
+    try:
+        mod = importlib.import_module(mod_name)
+    except ImportError as exc:
+        raise ConfigError(f"cannot import TLS adapter module {mod_name!r}: {exc}") from exc
+    fn = getattr(mod, fn_name or "execute_handshake", None)
+    if not callable(fn):
+        raise ConfigError(f"adapter {spec!r} has no callable {fn_name or 'execute_handshake'!r}")
+    return fn
+
+
+def write_json_atomic(path: Path, data: Any) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=False, default=str) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+@contextmanager
+def sigterm_as_interrupt() -> Iterator[None]:
+    """Turn SIGTERM into KeyboardInterrupt so the cleanup path runs."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def handler(signum, frame):
+        raise KeyboardInterrupt(f"signal {signum}")
+
+    old = signal.signal(signal.SIGTERM, handler)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, old)
+
+
+def collect_environment(ex: Executor, openssl_bin: str) -> Dict[str, Any]:
+    def first_line(cmd: List[str]) -> str:
+        res = ex.run(cmd, check=False, timeout=10)
+        lines = (res.stdout or res.stderr).strip().splitlines()
+        return lines[0] if lines else "unknown"
+
+    os_name = f"{platform.system()} {platform.release()}"  # no subprocess (platform.platform() may call `file`)
+    try:
+        for line in Path("/etc/os-release").read_text().splitlines():
+            if line.startswith("PRETTY_NAME="):
+                os_name = line.split("=", 1)[1].strip('"')
+    except OSError:
+        pass
+    return {
+        "os": os_name,
+        "kernel": platform.release(),
+        "machine": platform.machine(),
+        "openssl_binary": openssl_bin,
+        "openssl_version": first_line([openssl_bin, "version"]),
+        "tshark_version": first_line(["tshark", "--version"]),
+        "tcpdump_version": first_line(["tcpdump", "--version"]),
+        "iproute2_version": first_line(["ip", "-V"]),
+        "python_version": platform.python_version(),
+        "note": "Person 2's adapter should also report exact OpenSSL/provider versions in tls_validation.",
+    }
+
+
+def _check_adapter_result(result: Any, warnings: List[str], errors: List[str]) -> Dict[str, Any]:
+    if not isinstance(result, dict):
+        errors.append(f"adapter returned {type(result).__name__}, expected dict")
+        return {}
+    try:
+        json.dumps(result)
+    except TypeError as exc:
+        errors.append(f"adapter result is not JSON-serialisable: {exc}")
+        return {}
+    for key in EXPECTED_ADAPTER_KEYS:
+        if key not in result:
+            warnings.append(f"adapter_result_missing_key:{key}")
+    return result
+
+
+def execute_run(
+    run_config: Dict[str, Any],
+    settings: ExperimentSettings,
+    run_root: str | Path,
+    adapter: Optional[Adapter] = None,
+    dry_run: bool = False,
+    executor: Optional[Executor] = None,
+    openssl_bin: str | None = None,
+) -> Dict[str, Any]:
+    """Execute one run and return its manifest (also written to disk unless dry_run)."""
+    validate_run_config(run_config)
+    ex = executor or Executor(dry_run=dry_run)
+    dry_run = ex.dry_run
+    openssl_bin = openssl_bin or os.environ.get("FLIGHTTRACE_OPENSSL", "openssl")
+    run_dir = Path(run_root) / run_config["run_id"]
+    use_net = settings.network_mode == "netns"
+
+    if dry_run:
+        print(f"[dry-run] run {run_config['run_id']}  (dir would be {run_dir})")
+    else:
+        if run_dir.exists():
+            raise RunDirectoryExists(f"run directory already exists: {run_dir} (raw evidence is never overwritten)")
+        run_dir.mkdir(parents=True)
+
+    adapter = adapter or load_adapter(settings.adapter)
+    cfg = dict(run_config)
+    cfg["handshake_timeout_s"] = settings.handshake_timeout_s
+    net: Optional[NetworkEnvironment] = None
+    captures: List[PacketCapture] = []
+    errors: List[str] = []
+    warnings: List[str] = []
+    tls_result: Dict[str, Any] = {}
+    evidence: Dict[str, Any] = {}
+    network_desc: Dict[str, Any] = {"mode": "none"}
+    status = "completed"
+    started = utc_now()
+    t0 = time.monotonic()
+
+    manifest: Dict[str, Any] = {
+        "run_id": cfg["run_id"], "status": "running", "started_at_utc": started,
+        "finished_at_utc": None, "config": cfg,
+    }
+    if not dry_run:
+        write_json_atomic(run_dir / "run_manifest.json", manifest)
+
+    interrupted: Optional[BaseException] = None
+    environment: Dict[str, Any] = {}
+    try:
+        with sigterm_as_interrupt():
+            environment = collect_environment(ex, openssl_bin)
+            if use_net:
+                net = NetworkEnvironment(ex, cfg, disable_offloads=settings.network.disable_offloads)
+                net.setup()
+                network_desc = net.describe()
+                cfg["network"] = net.adapter_info()
+                for label, ns, ifname in (
+                    ("client", net.topo.ns_client, net.topo.if_client),
+                    ("server", net.topo.ns_server, net.topo.if_server),
+                ):
+                    cap = PacketCapture(ex, label, ns, ifname, run_dir / f"{label}.pcap",
+                                        port=int(cfg["server_port"]), snaplen=settings.snaplen)
+                    cap.start()
+                    captures.append(cap)
+                evidence["tcp_settings"] = net.tcp_settings_snapshot()
+                evidence["offloads_after_setup"] = net.offload_report()
+            else:
+                cfg["network"] = {"mode": "none"}
+            if not dry_run:
+                write_json_atomic(run_dir / "run_config.json", cfg)
+
+            if dry_run:
+                print(f"[dry-run] would call adapter {settings.adapter!r}.execute_handshake(run_config, {run_dir})")
+            else:
+                t_adapter = time.monotonic()
+                try:
+                    raw = adapter(cfg, str(run_dir))
+                finally:
+                    evidence["adapter_wall_ms"] = round((time.monotonic() - t_adapter) * 1000, 3)
+                tls_result = _check_adapter_result(raw, warnings, errors)
+    except KeyboardInterrupt as exc:
+        status = "interrupted"
+        interrupted = exc
+        errors.append(f"interrupted: {exc!r}")
+    except BaseException as exc:  # includes CommandError/NetworkError/adapter exceptions
+        status = "error"
+        errors.append(f"{type(exc).__name__}: {exc}")
+        errors.append(traceback.format_exc())
+    finally:
+        # Cleanup runs on success, failure and interruption.
+        for cap in captures:
+            try:
+                cap.stop()
+            except Exception as exc:
+                errors.append(f"capture stop failed ({cap.label}): {exc}")
+        if net is not None:
+            try:
+                evidence["netem_stats"] = net.netem_stats()
+            except Exception as exc:
+                warnings.append(f"could not read netem stats: {exc}")
+            td = net.teardown()
+            if td:
+                errors.extend(f"teardown: {e}" for e in td)
+                warnings.append("teardown_incomplete: run `python scripts/check_environment.py --cleanup`")
+
+    # ---- post-run evidence checks
+    artifacts: Dict[str, Optional[str]] = {}
+    capture_status = "skipped"
+    if not dry_run:
+        for key, fname in ARTIFACT_NAMES.items():
+            artifacts[key] = fname if (run_dir / fname).is_file() else None
+        if use_net:
+            have = all(c.exists() for c in captures) and len(captures) == 2
+            capture_status = "complete" if have else "incomplete"
+            if status == "completed" and not have:
+                status = "error"
+                errors.append("capture_missing: client.pcap and/or server.pcap absent or empty")
+        for key in ("client_log", "server_log", "tls_keylog"):
+            if status == "completed" and artifacts[key] is None:
+                warnings.append(f"artifact_missing:{ARTIFACT_NAMES[key]}")
+        if status == "completed" and not tls_result:
+            status = "error"
+            errors.append("no usable adapter result")
+
+    manifest.update({
+        "status": ("error" if errors else "dry_run") if dry_run else status,
+        "finished_at_utc": utc_now(),
+        "runner_wall_s": round(time.monotonic() - t0, 3),
+        "config": cfg,
+        "environment": environment,
+        "network": network_desc,
+        "network_evidence": evidence,
+        "capture_status": capture_status,
+        "capture_placement": (
+            "tcpdump on the client and server veth interfaces; impairment on the router namespace egress"
+            if use_net else "none (network_mode=none)"
+        ),
+        "artifacts": artifacts,
+        "tls_validation": tls_result,
+        "warnings": warnings + list(network_desc.get("warnings", [])),
+        "errors": errors,
+    })
+    if not dry_run:
+        write_json_atomic(run_dir / "run_manifest.json", manifest)
+        if errors:
+            (run_dir / "errors.log").write_text("\n".join(errors) + "\n", encoding="utf-8")
+    if interrupted is not None:
+        raise interrupted
+    return manifest
+
+
+def run_many(
+    run_configs: Sequence[Dict[str, Any]],
+    settings: ExperimentSettings,
+    run_root: str | Path,
+    dry_run: bool = False,
+    resume: bool = True,
+    stop_on_error: bool = False,
+    preflight: bool = True,
+    adapter: Optional[Adapter] = None,
+    executor: Optional[Executor] = None,
+) -> Dict[str, Any]:
+    """Run a list of run configs. Existing finished runs are skipped when resume=True."""
+    if preflight and not dry_run and settings.network_mode == "netns":
+        fails = environment_check.required_failures(environment_check.run_checks())
+        if fails:
+            raise ConfigError("environment not ready:\n" + environment_check.format_report(
+                environment_check.run_checks()))
+    adapter = adapter or load_adapter(settings.adapter)
+    summary = {"planned": len(run_configs), "completed": 0, "error": 0, "skipped": 0, "interrupted": 0, "dry_run": 0}
+    for i, rc in enumerate(run_configs, 1):
+        run_dir = Path(run_root) / rc["run_id"]
+        manifest_path = run_dir / "run_manifest.json"
+        if resume and not dry_run and manifest_path.is_file():
+            prev = json.loads(manifest_path.read_text()).get("status")
+            if prev in ("completed", "error"):
+                summary["skipped"] += 1
+                continue
+            raise RunDirectoryExists(f"{run_dir} exists with status {prev!r}; move it aside and rerun")
+        print(f"[{i}/{len(run_configs)}] {rc['run_id']}")
+        try:
+            m = execute_run(rc, settings, run_root, adapter=adapter, dry_run=dry_run, executor=executor)
+        except KeyboardInterrupt:
+            summary["interrupted"] += 1
+            print("Interrupted; cleanup done. Re-run the same command to resume.")
+            break
+        summary[m["status"]] = summary.get(m["status"], 0) + 1
+        if m["status"] == "error" and stop_on_error:
+            print(f"Stopping on error in {rc['run_id']}")
+            break
+    return summary

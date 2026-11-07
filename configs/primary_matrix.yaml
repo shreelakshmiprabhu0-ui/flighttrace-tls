@@ -1,0 +1,6 @@
+# Primary matrix: 4 configurations (C1-C4) x 4 loss levels = 16 cells.
+kind: primary
+key_exchanges: [X25519, X25519MLKEM768]
+handshake_modes: [direct, forced_hrr]
+loss_rates_percent: [0, 1, 3, 5]
+loss_direction: both        # loss_rate_percent applied independently in each direction
