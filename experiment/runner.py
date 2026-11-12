@@ -198,6 +198,7 @@ def execute_run(
     warnings: List[str] = []
     tls_result: Dict[str, Any] = {}
     evidence: Dict[str, Any] = {}
+    quality: Dict[str, Any] = {}
     network_desc: Dict[str, Any] = {"mode": "none"}
     status = "completed"
     started = utc_now()
@@ -220,6 +221,11 @@ def execute_run(
                 net = NetworkEnvironment(ex, cfg, disable_offloads=settings.network.disable_offloads)
                 net.setup()
                 network_desc = net.describe()
+                from .ping_gate import ping_quality
+                quality = ping_quality(net.topo.ns_client, net.topo.server_ip,
+                                       count=40, interval=0.05, warmup=3)
+                if not quality.get("passed"):
+                    warnings.append(f"environment_quality_failed: {quality}")
                 cfg["network"] = net.adapter_info()
                 for label, ns, ifname in (
                     ("client", net.topo.ns_client, net.topo.if_client),
@@ -300,6 +306,7 @@ def execute_run(
         "runner_wall_s": round(time.monotonic() - t0, 3),
         "config": cfg,
         "environment": environment,
+        "environment_quality": quality,
         "network": network_desc,
         "network_evidence": evidence,
         "capture_status": capture_status,
