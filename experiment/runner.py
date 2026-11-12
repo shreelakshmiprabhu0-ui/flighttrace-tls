@@ -14,7 +14,9 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import hashlib
 import platform
+import subprocess
 import signal
 import sys
 import threading
@@ -91,6 +93,22 @@ def sigterm_as_interrupt() -> Iterator[None]:
         signal.signal(signal.SIGTERM, old)
 
 
+def _git(args: List[str]) -> Optional[str]:
+    try:
+        res = subprocess.run(["git", *args], capture_output=True, text=True,
+                             check=True, timeout=5)
+        return res.stdout.strip()
+    except Exception:
+        return None
+
+
+def _sha256_file(path: str) -> Optional[str]:
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
 def collect_environment(ex: Executor, openssl_bin: str) -> Dict[str, Any]:
     def first_line(cmd: List[str]) -> str:
         res = ex.run(cmd, check=False, timeout=10)
@@ -114,6 +132,15 @@ def collect_environment(ex: Executor, openssl_bin: str) -> Dict[str, Any]:
         "tcpdump_version": first_line(["tcpdump", "--version"]),
         "iproute2_version": first_line(["ip", "-V"]),
         "python_version": platform.python_version(),
+        "git_commit": _git(["rev-parse", "HEAD"]),
+        "git_dirty": (None if _git(["status", "--porcelain"]) is None
+                      else bool(_git(["status", "--porcelain"]))),
+        "config_sha256": {
+            "experiment": _sha256_file("configs/experiment.yaml"),
+            "primary_matrix": _sha256_file("configs/primary_matrix.yaml"),
+            "directional_loss": _sha256_file("configs/directional_loss.yaml"),
+            "tls_profiles": _sha256_file("configs/tls_profiles.yaml"),
+        },
         "note": "Person 2's adapter should also report exact OpenSSL/provider versions in tls_validation.",
     }
 
