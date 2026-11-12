@@ -226,6 +226,8 @@ def execute_run(
                                        count=40, interval=0.05, warmup=3)
                 if not quality.get("passed"):
                     warnings.append(f"environment_quality_failed: {quality}")
+                net.reset_netem()
+                quality["netem_counters_reset"] = True
                 cfg["network"] = net.adapter_info()
                 for label, ns, ifname in (
                     ("client", net.topo.ns_client, net.topo.if_client),

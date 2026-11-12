@@ -196,6 +196,14 @@ class NetworkEnvironment:
             args = netem_args(self.delay_ms, self.loss[direction], self.limit)
             self.ex.run(netns_exec(t.ns_router, ["tc", "qdisc", "add", "dev", ifname, "root", *args]))
 
+    def reset_netem(self) -> None:
+        """Delete and re-add the netem qdiscs so their counters restart at zero
+        (used after the ping quality gate so netem_stats covers only the handshake)."""
+        t = self.topo
+        for ifname in (t.if_router_s, t.if_router_c):
+            self.ex.run(netns_exec(t.ns_router, ["tc", "qdisc", "del", "dev", ifname, "root"]))
+        self._apply_netem()
+
     # --------------------------------------------------------------- evidence
     def netem_stats(self) -> Dict[str, str]:
         """Raw `tc -s qdisc` output per router interface (includes netem drop counters)."""
