@@ -30,3 +30,6 @@
 - resettest (X25519, direct, 3% loss): status=completed, netem_counters_reset=True, netem_stats 10 pkt
   client->server and 8 pkt server->client (18 total, handshake only). Gate pings no longer counted.
   Runs made after the reset commit have clean netem_stats. resettest is test data.
+- Direction check (dir-v2, 3% loss, netem counters): client_to_server 48 runs -> c2s drops=25, s2c drops=0;
+  server_to_client 48 runs -> c2s drops=0, s2c drops=21. Loss is applied only in the intended direction.
+  PCAP-based confirmation of direction is still with Person 3 (capture-point deduplication).
