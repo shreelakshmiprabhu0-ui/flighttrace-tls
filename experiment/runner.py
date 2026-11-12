@@ -160,6 +160,22 @@ def _check_adapter_result(result: Any, warnings: List[str], errors: List[str]) -
     return result
 
 
+def _chown_to_invoking_user(path: Path) -> None:
+    """Runs are normally started with sudo; hand the evidence back to the invoking user.
+    Best effort: never raises, does nothing when not running as root under sudo."""
+    uid, gid = os.environ.get("SUDO_UID"), os.environ.get("SUDO_GID")
+    if not uid or not gid or os.geteuid() != 0:
+        return
+    try:
+        u, g = int(uid), int(gid)
+        os.chown(path, u, g)
+        for root, dirs, files in os.walk(path):
+            for name in dirs + files:
+                os.lchown(os.path.join(root, name), u, g)
+    except Exception:
+        pass
+
+
 def execute_run(
     run_config: Dict[str, Any],
     settings: ExperimentSettings,
@@ -218,16 +234,36 @@ def execute_run(
         with sigterm_as_interrupt():
             environment = collect_environment(ex, openssl_bin)
             if use_net:
+                if not dry_run:
+                    from .network import cleanup_stale
+                    stale = cleanup_stale(ex)
+                    if stale:
+                        warnings.append(f"stale_namespaces_removed: {stale}")
                 net = NetworkEnvironment(ex, cfg, disable_offloads=settings.network.disable_offloads)
                 net.setup()
                 network_desc = net.describe()
                 from .ping_gate import ping_quality
-                quality = ping_quality(net.topo.ns_client, net.topo.server_ip,
-                                       count=40, interval=0.05, warmup=3)
-                if not quality.get("passed"):
+
+                if dry_run:
+                    quality = {
+                        "passed": None,
+                        "skipped": True,
+                        "reason": "dry_run_no_network_test_performed",
+                    }
+                else:
+                    quality = ping_quality(
+                        net.topo.ns_client,
+                        net.topo.server_ip,
+                        count=40,
+                        interval=0.05,
+                        warmup=3,
+                    )
+
+                if quality.get("passed") is False:
                     warnings.append(f"environment_quality_failed: {quality}")
+
                 net.reset_netem()
-                quality["netem_counters_reset"] = True
+                quality["netem_counters_reset"] = not dry_run
                 cfg["network"] = net.adapter_info()
                 for label, ns, ifname in (
                     ("client", net.topo.ns_client, net.topo.if_client),
@@ -310,7 +346,6 @@ def execute_run(
         if status == "completed" and not tls_result:
             status = "error"
             errors.append("no usable adapter result")
-
     manifest.update({
         "status": ("error" if errors else "dry_run") if dry_run else status,
         "finished_at_utc": utc_now(),
@@ -334,6 +369,7 @@ def execute_run(
         write_json_atomic(run_dir / "run_manifest.json", manifest)
         if errors:
             (run_dir / "errors.log").write_text("\n".join(errors) + "\n", encoding="utf-8")
+        _chown_to_invoking_user(run_dir)
     if interrupted is not None:
         raise interrupted
     return manifest
@@ -367,7 +403,12 @@ def run_many(
             if prev in ("completed", "error"):
                 summary["skipped"] += 1
                 continue
-            raise RunDirectoryExists(f"{run_dir} exists with status {prev!r}; move it aside and rerun")
+            import shutil
+            aside = Path(run_root) / "_interrupted"
+            aside.mkdir(exist_ok=True)
+            dest = aside / f"{rc['run_id']}.{int(time.time())}"
+            shutil.move(str(run_dir), str(dest))  # evidence is moved, never deleted
+            print(f"  incomplete run (status {prev!r}) moved to {dest}; rerunning")
         print(f"[{i}/{len(run_configs)}] {rc['run_id']}")
         try:
             m = execute_run(rc, settings, run_root, adapter=adapter, dry_run=dry_run,
