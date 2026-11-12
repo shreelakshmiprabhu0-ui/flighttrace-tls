@@ -93,11 +93,13 @@ class PacketCapture:
 
     def stop(self) -> None:
         if self._proc is not None:
-            if not self.ex.dry_run:
-                time.sleep(0.5)  # let in-flight packets reach the capture buffer
-            self._proc.stop()
-            self._proc = None
-            self.stats = parse_tcpdump_stats(self.pcap_path.with_suffix(".tcpdump.log"))
+            proc, self._proc = self._proc, None
+            try:
+                if not self.ex.dry_run:
+                    time.sleep(0.5)  # let in-flight packets reach the capture buffer
+            finally:
+                proc.stop()  # must run even if the sleep is interrupted
+                self.stats = parse_tcpdump_stats(self.pcap_path.with_suffix(".tcpdump.log"))
 
     def incomplete(self) -> Optional[str]:
         """Reason the capture lost packets, judged from tcpdump's own summary; None if fine/unknown."""

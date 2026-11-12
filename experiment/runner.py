@@ -263,20 +263,29 @@ def execute_run(
         errors.append(traceback.format_exc())
     finally:
         # Cleanup runs on success, failure and interruption.
-        for cap in captures:
-            try:
-                cap.stop()
-            except Exception as exc:
-                errors.append(f"capture stop failed ({cap.label}): {exc}")
-        if net is not None:
-            try:
-                evidence["netem_stats"] = net.netem_stats()
-            except Exception as exc:
-                warnings.append(f"could not read netem stats: {exc}")
-            td = net.teardown()
-            if td:
-                errors.extend(f"teardown: {e}" for e in td)
-                warnings.append("teardown_incomplete: run `python scripts/check_environment.py --cleanup`")
+        # Ignore further SIGINT/SIGTERM while cleaning up, so a second signal cannot skip teardown.
+        _prev_handlers = {}
+        for _sig in (signal.SIGINT, signal.SIGTERM):
+            _prev_handlers[_sig] = signal.signal(_sig, signal.SIG_IGN)
+        try:
+            for cap in captures:
+                try:
+                    cap.stop()
+                except BaseException as exc:
+                    errors.append(f"capture stop failed ({cap.label}): {exc}")
+            if net is not None:
+                try:
+                    evidence["netem_stats"] = net.netem_stats()
+                except BaseException as exc:
+                    warnings.append(f"could not read netem stats: {exc}")
+                td = net.teardown()
+                if td:
+                    errors.extend(f"teardown: {e}" for e in td)
+                    warnings.append("teardown_incomplete: run `python scripts/check_environment.py --cleanup`")
+
+        finally:
+            for _sig, _h in _prev_handlers.items():
+                signal.signal(_sig, _h)
 
     # ---- post-run evidence checks
     artifacts: Dict[str, Optional[str]] = {}
