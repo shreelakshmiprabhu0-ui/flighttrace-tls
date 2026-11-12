@@ -24,3 +24,6 @@
 - Fix: reset_netem() after the gate. Runs made after this commit have clean netem_stats.
 - envtest, envtest2, envtest3, gatetest, gate-rate, resettest: test data, not for results.
 - dir-v2 predates the gate, so its netem_stats are unaffected.
+- Interrupt test: SIGINT at +0.1/0.5/1.0/1.5 s after capture start and SIGTERM at +0.5 s all leave no
+  namespaces or tcpdump processes and write status=interrupted. Before the fix, an interrupt during
+  cap.stop() skipped teardown. inttest*, cap? runs are test data.
