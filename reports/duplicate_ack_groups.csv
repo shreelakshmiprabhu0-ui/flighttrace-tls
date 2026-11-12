@@ -1,0 +1,6 @@
+run_id,config_id,capture_point,source,destination,source_port,destination_port,ack_number,advertised_window,first_packet,duplicate_packets,duplicate_count,ack_advance_packet,next_ack_number,status
+pilot-real__C1_X25519_direct_loss3_both__r0002,C1,client,10.200.2.1,10.200.1.1,4433,35852,2596414807,254,5,11;12,2,14,2596414912,REPEATED_ACK_GROUP_WITH_ADVANCEMENT
+pilot-real__C1_X25519_direct_loss3_both__r0002,C1,server,10.200.2.1,10.200.1.1,4433,35852,2596414807,254,5,9;11,2,13,2596414912,REPEATED_ACK_GROUP_WITH_ADVANCEMENT
+pilot-real__C3_X25519MLKEM768_direct_loss1_both__r0001,C3,client,10.200.1.1,10.200.2.1,35856,4433,3395873702,274,9,14,1,16,3395873957,REPEATED_ACK_GROUP_WITH_ADVANCEMENT
+pilot-real__C3_X25519MLKEM768_direct_loss1_both__r0001,C3,server,10.200.1.1,10.200.2.1,35856,4433,3395873702,274,10,18,1,19,3395873957,REPEATED_ACK_GROUP_WITH_ADVANCEMENT
+pilot-real__C3_X25519MLKEM768_direct_loss5_both__r0002,C3,client,10.200.1.1,10.200.2.1,55292,4433,1893391499,257,7,9,1,11,1893393952,REPEATED_ACK_GROUP_WITH_ADVANCEMENT

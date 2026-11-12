@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="520" viewBox="0 0 900 520">
+<rect width="100%" height="100%" fill="white"/>
+<text x="450.0" y="38" text-anchor="middle" font-size="22" font-weight="bold">TCP Retransmission Candidates vs Packet Loss</text>
+<text x="22" y="260.0" transform="rotate(-90 22 260.0)" text-anchor="middle" font-size="15">Average candidates per run</text>
+<text x="450.0" y="500" text-anchor="middle" font-size="15">Configured Packet Loss (%)</text>
+<line x1="90" y1="430.0" x2="860" y2="430.0" stroke="#dddddd"/>
+<text x="78" y="435.0" text-anchor="end" font-size="12">0.0</text>
+<line x1="90" y1="361.0" x2="860" y2="361.0" stroke="#dddddd"/>
+<text x="78" y="366.0" text-anchor="end" font-size="12">0.2</text>
+<line x1="90" y1="292.0" x2="860" y2="292.0" stroke="#dddddd"/>
+<text x="78" y="297.0" text-anchor="end" font-size="12">0.5</text>
+<line x1="90" y1="223.0" x2="860" y2="223.0" stroke="#dddddd"/>
+<text x="78" y="228.0" text-anchor="end" font-size="12">0.7</text>
+<line x1="90" y1="154.0" x2="860" y2="154.0" stroke="#dddddd"/>
+<text x="78" y="159.0" text-anchor="end" font-size="12">1.0</text>
+<line x1="90" y1="85.0" x2="860" y2="85.0" stroke="#dddddd"/>
+<text x="78" y="90.0" text-anchor="end" font-size="12">1.2</text>
+<line x1="90.0" y1="85" x2="90.0" y2="430" stroke="#eeeeee"/>
+<text x="90.0" y="455" text-anchor="middle" font-size="13">0%</text>
+<line x1="244.0" y1="85" x2="244.0" y2="430" stroke="#eeeeee"/>
+<text x="244.0" y="455" text-anchor="middle" font-size="13">1%</text>
+<line x1="552.0" y1="85" x2="552.0" y2="430" stroke="#eeeeee"/>
+<text x="552.0" y="455" text-anchor="middle" font-size="13">3%</text>
+<line x1="860.0" y1="85" x2="860.0" y2="430" stroke="#eeeeee"/>
+<text x="860.0" y="455" text-anchor="middle" font-size="13">5%</text>
+<polyline points="90.0,430.0 244.0,430.0 552.0,286.25 860.0,430.0" fill="none" stroke="#2563eb" stroke-width="3"/>
+<circle cx="90.0" cy="430.0" r="5" fill="#2563eb"/>
+<circle cx="244.0" cy="430.0" r="5" fill="#2563eb"/>
+<circle cx="552.0" cy="286.25" r="5" fill="#2563eb"/>
+<circle cx="860.0" cy="430.0" r="5" fill="#2563eb"/>
+<polyline points="90.0,430.0 244.0,430.0 552.0,142.5 860.0,430.0" fill="none" stroke="#dc2626" stroke-width="3"/>
+<circle cx="90.0" cy="430.0" r="5" fill="#dc2626"/>
+<circle cx="244.0" cy="430.0" r="5" fill="#dc2626"/>
+<circle cx="552.0" cy="142.5" r="5" fill="#dc2626"/>
+<circle cx="860.0" cy="430.0" r="5" fill="#dc2626"/>
+<polyline points="90.0,430.0 244.0,286.25 552.0,430.0 860.0,142.5" fill="none" stroke="#16a34a" stroke-width="3"/>
+<circle cx="90.0" cy="430.0" r="5" fill="#16a34a"/>
+<circle cx="244.0" cy="286.25" r="5" fill="#16a34a"/>
+<circle cx="552.0" cy="430.0" r="5" fill="#16a34a"/>
+<circle cx="860.0" cy="142.5" r="5" fill="#16a34a"/>
+<polyline points="90.0,430.0 244.0,286.25 552.0,430.0 860.0,286.25" fill="none" stroke="#9333ea" stroke-width="3"/>
+<circle cx="90.0" cy="430.0" r="5" fill="#9333ea"/>
+<circle cx="244.0" cy="286.25" r="5" fill="#9333ea"/>
+<circle cx="552.0" cy="430.0" r="5" fill="#9333ea"/>
+<circle cx="860.0" cy="286.25" r="5" fill="#9333ea"/>
+<line x1="110" y1="465" x2="135" y2="465" stroke="#2563eb" stroke-width="4"/>
+<text x="142" y="470" font-size="12">X25519 Direct</text>
+<line x1="305" y1="465" x2="330" y2="465" stroke="#dc2626" stroke-width="4"/>
+<text x="337" y="470" font-size="12">X25519 Forced HRR</text>
+<line x1="500" y1="465" x2="525" y2="465" stroke="#16a34a" stroke-width="4"/>
+<text x="532" y="470" font-size="12">ML-KEM Direct</text>
+<line x1="695" y1="465" x2="720" y2="465" stroke="#9333ea" stroke-width="4"/>
+<text x="727" y="470" font-size="12">ML-KEM Forced HRR</text>
+</svg>

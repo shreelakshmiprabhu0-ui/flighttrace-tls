@@ -1,0 +1,9 @@
+run_id,config_id,loss_rate_percent,repeat_index,capture_point,packet_number,direction,sequence_start,sequence_end,payload_bytes,earlier_matching_packet,payload_identical,time_difference_ms,peer_capture_match,peer_packet_number,peer_timestamp,validation_status
+pilot-real__C1_X25519_direct_loss3_both__r0002,C1,3.0,2,client,13,client_to_server,2596414807,2596414887,80,8,True,84.53917503356934,True,12,1794468860.222682,IDENTICAL_RETRANSMISSION_CONFIRMED
+pilot-real__C2_X25519_forced_hrr_loss3_both__r0002,C2,3.0,2,client,9,client_to_server,992334689,992334940,251,8,True,315.6101703643799,True,8,1794468827.175607,IDENTICAL_RETRANSMISSION_CONFIRMED
+pilot-real__C2_X25519_forced_hrr_loss3_both__r0002,C2,3.0,2,server,10,server_to_client,1538735707,1538737066,1359,9,True,268.6784267425537,True,10,1794468827.438636,IDENTICAL_RETRANSMISSION_CONFIRMED
+pilot-real__C3_X25519MLKEM768_direct_loss1_both__r0001,C3,1.0,1,server,8,server_to_client,3395872697,3395873702,1005,7,True,118.81089210510254,True,8,1794468863.17065,IDENTICAL_RETRANSMISSION_CONFIRMED
+pilot-real__C3_X25519MLKEM768_direct_loss5_both__r0002,C3,5.0,2,server,8,server_to_client,1893392947,1893393952,1005,7,True,127.8996467590332,True,6,1794468912.2118742,IDENTICAL_RETRANSMISSION_CONFIRMED
+pilot-real__C3_X25519MLKEM768_direct_loss5_both__r0002,C3,5.0,2,server,10,server_to_client,1893391499,1893392947,1448,6,True,429.0761947631836,True,10,1794468912.6394005,IDENTICAL_RETRANSMISSION_CONFIRMED
+pilot-real__C4_X25519MLKEM768_forced_hrr_loss1_both__r0001,C4,1.0,1,server,21,server_to_client,2420718539,2420718794,255,16,True,132.68423080444336,True,20,1794468839.014569,IDENTICAL_RETRANSMISSION_CONFIRMED
+pilot-real__C4_X25519MLKEM768_forced_hrr_loss5_both__r0002,C4,5.0,2,client,19,client_to_server,2334023766,2334023790,24,13,True,82.46111869812012,True,18,1794468889.1107287,IDENTICAL_RETRANSMISSION_CONFIRMED

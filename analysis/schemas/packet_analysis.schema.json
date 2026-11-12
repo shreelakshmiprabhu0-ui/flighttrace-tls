@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FlightTrace Packet Analysis",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "run_id",
+    "tcp",
+    "tls",
+    "mapping",
+    "flows",
+    "warnings",
+    "limitations"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string"
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "experiment": {
+      "type": "object"
+    },
+    "run_status": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "capture_status": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "captures": {
+      "type": "object"
+    },
+    "tcp": {
+      "type": "object",
+      "required": [
+        "connection_count",
+        "retransmission_count",
+        "retransmitted_bytes_observed",
+        "duplicate_ack_count",
+        "observations",
+        "duplicate_ack_observations"
+      ]
+    },
+    "tls": {
+      "type": "object",
+      "required": [
+        "hrr_observed_in_plaintext_capture",
+        "messages"
+      ]
+    },
+    "mapping": {
+      "type": "object",
+      "required": [
+        "method",
+        "mapped_retransmissions",
+        "unmapped_retransmissions"
+      ]
+    },
+    "flows": {
+      "type": "array"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FlightTrace TCP to TLS Mapping",
+  "type": "object",
+  "required": [
+    "method",
+    "mapped_retransmissions",
+    "unmapped_retransmissions"
+  ],
+  "properties": {
+    "method": {
+      "type": "string"
+    },
+    "mapped_retransmissions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "flow_id",
+          "direction",
+          "retransmission_packet_number",
+          "mappings"
+        ]
+      }
+    },
+    "unmapped_retransmissions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "flow_id",
+          "direction",
+          "retransmission_packet_number",
+          "mapping_status",
+          "reason"
+        ]
+      }
+    }
+  }
+}
