@@ -133,8 +133,8 @@ def collect_environment(ex: Executor, openssl_bin: str) -> Dict[str, Any]:
         "iproute2_version": first_line(["ip", "-V"]),
         "python_version": platform.python_version(),
         "git_commit": _git(["rev-parse", "HEAD"]),
-        "git_dirty": (None if _git(["status", "--porcelain"]) is None
-                      else bool(_git(["status", "--porcelain"]))),
+        "git_dirty": (None if _git(["status", "--porcelain", "--untracked-files=no"]) is None
+                      else bool(_git(["status", "--porcelain", "--untracked-files=no"]))),
         "config_sha256": {
             "experiment": _sha256_file("configs/experiment.yaml"),
             "primary_matrix": _sha256_file("configs/primary_matrix.yaml"),
