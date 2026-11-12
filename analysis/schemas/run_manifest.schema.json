@@ -2,37 +2,219 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Run manifest",
   "type": "object",
-  "required": ["run_id", "status"],
+  "required": [
+    "schema_version",
+    "run_id",
+    "status",
+    "started_at_utc",
+    "finished_at_utc",
+    "config",
+    "environment",
+    "network",
+    "network_evidence",
+    "capture_status",
+    "capture_placement",
+    "artifacts",
+    "tls_validation",
+    "warnings",
+    "errors"
+  ],
   "properties": {
-    "run_id": {"type": "string", "minLength": 1},
-    "status": {"type": "string"},
-    "started_at_utc": {"type": ["string", "null"]},
-    "finished_at_utc": {"type": ["string", "null"]},
+    "schema_version": {
+      "const": "1.0"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "enum": [
+        "completed",
+        "error",
+        "interrupted"
+      ]
+    },
+    "started_at_utc": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "finished_at_utc": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "config": {
       "type": "object",
+      "required": [
+        "experiment_id",
+        "cell_id",
+        "key_exchange",
+        "handshake_mode",
+        "loss_rate_percent",
+        "loss_direction",
+        "rtt_ms",
+        "mtu_bytes",
+        "mss_bytes",
+        "queue_limit_packets",
+        "repeat_index"
+      ],
       "properties": {
-        "key_exchange": {"enum": ["X25519", "X25519MLKEM768"]},
-        "handshake_mode": {"enum": ["direct", "forced_hrr"]},
-        "loss_rate_percent": {"type": "number", "minimum": 0},
-        "loss_direction": {"enum": ["both", "client_to_server", "server_to_client"]},
-        "repeat_index": {"type": "integer", "minimum": 1}
+        "key_exchange": {
+          "enum": [
+            "X25519",
+            "X25519MLKEM768"
+          ]
+        },
+        "handshake_mode": {
+          "enum": [
+            "direct",
+            "forced_hrr"
+          ]
+        },
+        "loss_rate_percent": {
+          "type": "number",
+          "minimum": 0
+        },
+        "loss_direction": {
+          "enum": [
+            "both",
+            "client_to_server",
+            "server_to_client"
+          ]
+        },
+        "queue_limit_packets": {
+          "type": "integer"
+        },
+        "repeat_index": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     },
-    "environment": {"type": "object"},
+    "environment": {
+      "type": "object",
+      "required": [
+        "os",
+        "kernel",
+        "openssl_version",
+        "tshark_version",
+        "python_version"
+      ],
+      "properties": {
+        "git_commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "git_dirty": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "config_sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
     "environment_quality": {
       "type": "object",
       "properties": {
-        "ping_avg_ms": {"type": "number"},
-        "ping_max_ms": {"type": "number"},
-        "ping_sd_ms": {"type": "number"},
-        "warmup_pings_discarded": {"type": "integer"}
+        "passed": {
+          "type": "boolean"
+        },
+        "ping_avg_ms": {
+          "type": "number"
+        },
+        "ping_max_ms": {
+          "type": "number"
+        },
+        "ping_sd_ms": {
+          "type": "number"
+        },
+        "warmup_pings_discarded": {
+          "type": "integer"
+        }
       }
     },
-    "netem_stats": {"type": "object"},
-    "queue_limit_packets": {"type": "integer"},
-    "artifacts": {"type": "object"},
-    "tls_validation": {"type": "object"},
-    "errors": {"type": "array"}
+    "network": {
+      "type": "object",
+      "required": [
+        "impairment",
+        "topology"
+      ],
+      "properties": {
+        "impairment": {
+          "type": "object",
+          "required": [
+            "tool",
+            "loss_percent",
+            "delay_ms_each_direction",
+            "placement"
+          ],
+          "properties": {
+            "loss_percent": {
+              "type": "object",
+              "required": [
+                "client_to_server",
+                "server_to_client"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "network_evidence": {
+      "type": "object",
+      "required": [
+        "tcp_settings",
+        "offloads_after_setup",
+        "netem_stats",
+        "capture_stats"
+      ],
+      "properties": {
+        "netem_stats": {
+          "type": "object",
+          "required": [
+            "client_to_server",
+            "server_to_client"
+          ]
+        }
+      }
+    },
+    "artifacts": {
+      "type": "object",
+      "required": [
+        "client_pcap",
+        "server_pcap",
+        "client_log",
+        "server_log",
+        "tls_keylog"
+      ]
+    },
+    "tls_validation": {
+      "type": "object",
+      "required": [
+        "handshake_completed",
+        "negotiated_group",
+        "hrr_observed",
+        "validation_passed",
+        "profile_id"
+      ]
+    },
+    "warnings": {
+      "type": "array"
+    },
+    "errors": {
+      "type": "array"
+    }
   },
   "additionalProperties": true
 }

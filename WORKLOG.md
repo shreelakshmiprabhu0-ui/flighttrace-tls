@@ -15,3 +15,6 @@
   git commit 14dc4f0bec51308bd6159ed04d2a74333342592a.
 - Open: -num_tickets decision, handshake/post-handshake tagging, Ctrl+C test,
   manifest schema rollout, warm-up pings and environment gate.
+- Manifest schema (analysis/schemas/run_manifest.schema.json): 290 of 292 manifests valid.
+  Two legacy runs (one pilot, one standin-test) lack schema_version, network_evidence and
+  full tls_validation; they predate the current runner. Excluded from analysis, left unedited.
