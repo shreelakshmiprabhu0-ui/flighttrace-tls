@@ -36,10 +36,11 @@ class FakeExecutor(Executor):
     a mid-setup failure). write_pcaps=False simulates captures that never produced data.
     """
 
-    def __init__(self, fail_on: str | None = None, write_pcaps: bool = True):
+    def __init__(self, fail_on: str | None = None, write_pcaps: bool = True, tcpdump_log: str | None = None):
         super().__init__(dry_run=False)
         self.fail_on = fail_on
         self.write_pcaps = write_pcaps
+        self.tcpdump_log = tcpdump_log  # text written to the .tcpdump.log, as tcpdump's exit summary
 
     def _joined(self, cmd) -> str:
         return " ".join(map(str, cmd))
@@ -58,6 +59,8 @@ class FakeExecutor(Executor):
         self.history.append(cmd)
         if self.write_pcaps and "-w" in cmd:
             Path(cmd[cmd.index("-w") + 1]).write_bytes(b"\x00" * 24)
+            if self.tcpdump_log is not None and stderr_path is not None:
+                Path(stderr_path).write_text(self.tcpdump_log)
         return ManagedProcess(cmd, FakePopen(), stderr_path)  # type: ignore[arg-type]
 
     def commands(self) -> List[str]:

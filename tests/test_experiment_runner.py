@@ -72,8 +72,7 @@ def test_netns_full_run_records_network_and_cleans_up(tmp_path, settings_netns, 
 def test_missing_pcaps_make_run_an_error(tmp_path, settings_netns, run_config):
     ex = FakeExecutor(write_pcaps=False)
     m =execute_run(run_config, settings_netns, tmp_path, executor=ex)
-    assert m["status"] == "error"
-    assert any("capture not ready" in e for e in m["errors"]), m["errors"]
+    assert m["status"] == "error" and any("capture not ready" in e for e in m["errors"])
     assert sum("netns del" in c for c in ex.commands()) == 3
 
 
@@ -165,3 +164,32 @@ def test_veth_pairs_created_inside_namespaces(run_config):
     env.setup()
     links = [c for c in ex.commands() if "link add" in c]
     assert len(links) == 2 and all(c.count("netns") >= 2 for c in links)
+
+
+# ---------------------------------------------------------------- capture completeness
+GOOD_LOG = "1 packets captured\n1 packets received by filter\n0 packets dropped by kernel\n"
+BAD_LOG = "0 packets captured\n16 packets received by filter\n0 packets dropped by kernel\n"
+
+
+def test_tcpdump_uses_immediate_mode(tmp_path, settings_netns, run_config):
+    ex = FakeExecutor()
+    execute_run(run_config, settings_netns, tmp_path, executor=ex)
+    assert all("--immediate-mode" in c for c in ex.commands() if "tcpdump" in c and " -w " in c)
+
+
+def test_complete_capture_stats_are_recorded(tmp_path, settings_netns, run_config):
+    m = execute_run(run_config, settings_netns, tmp_path, executor=FakeExecutor(tcpdump_log=GOOD_LOG))
+    assert m["status"] == "completed" and m["capture_status"] == "complete"
+    assert m["network_evidence"]["capture_stats"]["client"]["captured"] == 1
+
+
+def test_unflushed_capture_is_an_error_not_complete(tmp_path, settings_netns, run_config):
+    m = execute_run(run_config, settings_netns, tmp_path, executor=FakeExecutor(tcpdump_log=BAD_LOG))
+    assert m["status"] == "error" and m["capture_status"] == "incomplete"
+    assert any("capture_incomplete" in e and "0 of 16" in e for e in m["errors"])
+
+
+def test_kernel_drops_make_capture_incomplete(tmp_path, settings_netns, run_config):
+    log = "5 packets captured\n5 packets received by filter\n2 packets dropped by kernel\n"
+    m = execute_run(run_config, settings_netns, tmp_path, executor=FakeExecutor(tcpdump_log=log))
+    assert m["status"] == "error" and any("dropped by kernel" in e for e in m["errors"])

@@ -41,6 +41,7 @@ ARTIFACT_NAMES = {
     "tls_keylog": "client.keys",
 }
 EXPECTED_ADAPTER_KEYS = ("handshake_completed", "validation_passed")
+SCHEMA_VERSION = "1.0"  # bump when run_manifest.schema.json changes in a way consumers must know about
 
 
 class RunDirectoryExists(ConfigError):
@@ -140,8 +141,13 @@ def execute_run(
     dry_run: bool = False,
     executor: Optional[Executor] = None,
     openssl_bin: str | None = None,
+    provenance: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Execute one run and return its manifest (also written to disk unless dry_run)."""
+    """Execute one run and return its manifest (also written to disk unless dry_run).
+
+    ``provenance`` (see experiment/provenance.py) is stored in the manifest so a run can be
+    traced to the git commit and config files that produced it.
+    """
     validate_run_config(run_config)
     ex = executor or Executor(dry_run=dry_run)
     dry_run = ex.dry_run
@@ -171,8 +177,9 @@ def execute_run(
     t0 = time.monotonic()
 
     manifest: Dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
         "run_id": cfg["run_id"], "status": "running", "started_at_utc": started,
-        "finished_at_utc": None, "config": cfg,
+        "finished_at_utc": None, "config": cfg, "provenance": provenance or {},
     }
     if not dry_run:
         write_json_atomic(run_dir / "run_manifest.json", manifest)
@@ -244,10 +251,15 @@ def execute_run(
             artifacts[key] = fname if (run_dir / fname).is_file() else None
         if use_net:
             have = all(c.exists() for c in captures) and len(captures) == 2
-            capture_status = "complete" if have else "incomplete"
+            lost = {c.label: c.incomplete() for c in captures if c.incomplete()}
+            evidence["capture_stats"] = {c.label: c.stats for c in captures}
+            capture_status = "complete" if (have and not lost) else "incomplete"
             if status == "completed" and not have:
                 status = "error"
                 errors.append("capture_missing: client.pcap and/or server.pcap absent or empty")
+            elif status == "completed" and lost:
+                status = "error"
+                errors.append(f"capture_incomplete: {lost}")
         for key in ("client_log", "server_log", "tls_keylog"):
             if status == "completed" and artifacts[key] is None:
                 warnings.append(f"artifact_missing:{ARTIFACT_NAMES[key]}")
@@ -292,6 +304,7 @@ def run_many(
     preflight: bool = True,
     adapter: Optional[Adapter] = None,
     executor: Optional[Executor] = None,
+    provenance: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Run a list of run configs. Existing finished runs are skipped when resume=True."""
     if preflight and not dry_run and settings.network_mode == "netns":
@@ -312,7 +325,8 @@ def run_many(
             raise RunDirectoryExists(f"{run_dir} exists with status {prev!r}; move it aside and rerun")
         print(f"[{i}/{len(run_configs)}] {rc['run_id']}")
         try:
-            m = execute_run(rc, settings, run_root, adapter=adapter, dry_run=dry_run, executor=executor)
+            m = execute_run(rc, settings, run_root, adapter=adapter, dry_run=dry_run,
+                            executor=executor, provenance=provenance)
         except KeyboardInterrupt:
             summary["interrupted"] += 1
             print("Interrupted; cleanup done. Re-run the same command to resume.")
