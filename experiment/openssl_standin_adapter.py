@@ -86,7 +86,7 @@ def parse_client_output(text: str) -> Dict[str, Any]:
     group = re.search(r"Negotiated TLS1\.3 group:\s*(\S+)", text)  # OpenSSL >= 3.2
     group_name = group.group(1) if group else None
     if group_name is None:  # older OpenSSL: "Server Temp Key: ECDH, prime256v1, 256 bits" / "X25519, 253 bits"
-        temp = re.search(r"Server Temp Key:\s*(?:ECDH,\s*)?([A-Za-z0-9_-]+)", text)
+        temp = re.search(r"(?:Server|Peer) Temp Key:\s*(?:ECDH,\s*)?([A-Za-z0-9_-]+)", text)
         if temp:
             group_name = {"prime256v1": "P-256", "secp256r1": "P-256"}.get(temp.group(1), temp.group(1))
     elif group_name == "secp256r1":
