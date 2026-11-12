@@ -27,3 +27,6 @@
 - Interrupt test: SIGINT at +0.1/0.5/1.0/1.5 s after capture start and SIGTERM at +0.5 s all leave no
   namespaces or tcpdump processes and write status=interrupted. Before the fix, an interrupt during
   cap.stop() skipped teardown. inttest*, cap? runs are test data.
+- resettest (X25519, direct, 3% loss): status=completed, netem_counters_reset=True, netem_stats 10 pkt
+  client->server and 8 pkt server->client (18 total, handshake only). Gate pings no longer counted.
+  Runs made after the reset commit have clean netem_stats. resettest is test data.
