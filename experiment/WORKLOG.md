@@ -56,3 +56,31 @@ Date: 2026-11-07
 - Repeated runs, cleanup after errors, reproducible config logging (Day 6).
 - Open the pull request into `integration` once the branch exists.
 - Agree the `run_config["network"]` block and fixed artifact filenames with Person 2 (documented in `experiment/README.md`).
+
+## Update 2026-11-12: integration with Person 2 and first real pilot
+
+### Done
+- Stand-in OpenSSL adapter (`experiment/openssl_standin_adapter.py`) so runs with real packets were possible before the real adapter landed.
+- Integrated Person 2's adapter (`tls.adapter:execute_handshake`) with network namespaces after they added `run_config["network"]` support and `tls/version_info.py`.
+- Runner now expects `client.keys` (the adapter's key log name) instead of `tls.keys`.
+- Capture fix: tcpdump now runs with `--immediate-mode`, and the runner reads tcpdump's exit summary (captured / received by filter / dropped). A capture that lost packets marks the run `error` (`capture_incomplete`) and the counts are saved under `network_evidence.capture_stats`.
+- Pilot run `pilot-real`: 16 primary cells x 2 repeats = 32 runs.
+
+### Results
+- 32 of 32 runs completed, handshake completed and validation passed on every run, no namespaces left behind.
+- HelloRetryRequest observed on every C2 and C4 run and on no C1 or C3 run.
+- Both captures complete on every run. At 0% loss client and server packet counts match (C1 15, C2 17, C3 17, C4 19).
+- Runs with loss show extra packets (retransmissions) and some client/server count differences, as expected.
+- `scripts/verify_netem.py` PASS for both-direction and one-direction loss.
+
+### Problems found and fixed
+- Person 2's adapter initially ran on the host loopback, not in the namespaces; fixed by them.
+- `tls/version_info.py` was missing from GitHub; added by Person 2.
+- client.pcap was empty on the first stand-in run (16 packets received by filter, 0 captured) because libpcap buffered packets; fixed with `--immediate-mode` and the completeness check.
+- The stand-in adapter did not recognise the `Peer Temp Key` line printed by OpenSSL 3.6; fixed.
+
+### Remaining
+- 2 repeats per cell is a pilot only; choose the final repeat count from pilot variability.
+- Directional-loss matrix (`configs/directional_loss.yaml`) not yet run with the real adapter.
+- Pull request into `integration`/`main` when the branch exists.
+- Optional: run-manifest JSON Schema and provenance (git commit, config checksums), not yet applied.
