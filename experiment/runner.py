@@ -38,7 +38,7 @@ ARTIFACT_NAMES = {
     "server_pcap": "server.pcap",
     "client_log": "client.log",
     "server_log": "server.log",
-    "tls_keylog": "tls.keys",
+    "tls_keylog": "client.keys",
 }
 EXPECTED_ADAPTER_KEYS = ("handshake_completed", "validation_passed")
 

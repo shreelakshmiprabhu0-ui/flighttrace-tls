@@ -23,7 +23,7 @@ def execute_handshake(run_config: Dict[str, Any], output_dir: str) -> Dict[str, 
 
     (out / "client.log").write_text(f"[mock] client run {run_config['run_id']}\n")
     (out / "server.log").write_text(f"[mock] server run {run_config['run_id']}\n")
-    (out / "tls.keys").write_text("# mock key log (no real secrets)\n")
+    (out / "client.keys").write_text("# mock key log (no real secrets)\n")
 
     forced = run_config["handshake_mode"] == "forced_hrr"
     return {
@@ -38,5 +38,5 @@ def execute_handshake(run_config: Dict[str, Any], output_dir: str) -> Dict[str, 
         "validation_passed": completed,
         "client_log": "client.log",
         "server_log": "server.log",
-        "keylog_file": "tls.keys",
+        "keylog_file": "client.keys",
     }
