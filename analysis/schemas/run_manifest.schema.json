@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Run manifest",
+  "type": "object",
+  "required": ["run_id", "status"],
+  "properties": {
+    "run_id": {"type": "string", "minLength": 1},
+    "status": {"type": "string"},
+    "started_at_utc": {"type": ["string", "null"]},
+    "finished_at_utc": {"type": ["string", "null"]},
+    "config": {
+      "type": "object",
+      "properties": {
+        "key_exchange": {"enum": ["X25519", "X25519MLKEM768"]},
+        "handshake_mode": {"enum": ["direct", "forced_hrr"]},
+        "loss_rate_percent": {"type": "number", "minimum": 0},
+        "loss_direction": {"enum": ["both", "client_to_server", "server_to_client"]},
+        "repeat_index": {"type": "integer", "minimum": 1}
+      }
+    },
+    "environment": {"type": "object"},
+    "environment_quality": {
+      "type": "object",
+      "properties": {
+        "ping_avg_ms": {"type": "number"},
+        "ping_max_ms": {"type": "number"},
+        "ping_sd_ms": {"type": "number"},
+        "warmup_pings_discarded": {"type": "integer"}
+      }
+    },
+    "netem_stats": {"type": "object"},
+    "queue_limit_packets": {"type": "integer"},
+    "artifacts": {"type": "object"},
+    "tls_validation": {"type": "object"},
+    "errors": {"type": "array"}
+  },
+  "additionalProperties": true
+}
