@@ -18,3 +18,4 @@ outputs/reports/*
 .coverage
 !data/raw/.gitkeep
 !data/processed/.gitkeep
+*.zip
