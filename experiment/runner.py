@@ -139,7 +139,7 @@ def collect_environment(ex: Executor, openssl_bin: str) -> Dict[str, Any]:
             "experiment": _sha256_file("configs/experiment.yaml"),
             "primary_matrix": _sha256_file("configs/primary_matrix.yaml"),
             "directional_loss": _sha256_file("configs/directional_loss.yaml"),
-            "tls_profiles": _sha256_file("configs/tls_profiles.yaml"),
+            "tls_profiles_py": _sha256_file("tls/profiles.py"),
         },
         "note": "Person 2's adapter should also report exact OpenSSL/provider versions in tls_validation.",
     }
