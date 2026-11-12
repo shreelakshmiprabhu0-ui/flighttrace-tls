@@ -18,3 +18,9 @@
 - Manifest schema (analysis/schemas/run_manifest.schema.json): 290 of 292 manifests valid.
   Two legacy runs (one pilot, one standin-test) lack schema_version, network_evidence and
   full tls_validation; they predate the current runner. Excluded from analysis, left unedited.
+- Ping gate (experiment/ping_gate.py): max 60 ms, sd 2.5 ms, 3 warm-up pings, 40 pings per run.
+  gate-rate: 2 of 48 failed (62.1 and 60.1 ms max), both 3% loss runs with no spurious retransmissions.
+- gatetest, gate-rate: gate pings were counted in netem_stats (drops not usable). Test data only.
+- Fix: reset_netem() after the gate. Runs made after this commit have clean netem_stats.
+- envtest, envtest2, envtest3, gatetest, gate-rate, resettest: test data, not for results.
+- dir-v2 predates the gate, so its netem_stats are unaffected.
