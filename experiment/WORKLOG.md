@@ -84,3 +84,13 @@ Date: 2026-11-07
 - Directional-loss matrix (`configs/directional_loss.yaml`) not yet run with the real adapter.
 - Pull request into `integration`/`main` when the branch exists.
 - Optional: run-manifest JSON Schema and provenance (git commit, config checksums), not yet applied.
+cd ~/flighttrace-tls
+cat >> experiment/WORKLOG.md
+
+
+
+
+
+### Directional pilot (pilot-dir)
+- 16 runs (C1-C4 x client_to_server / server_to_client at 3% loss x 2 repeats): 16 of 16 completed.
+- Checked packets sent vs received per direction from the two PCAPs: no packets were lost in the unconfigured direction in any run.
