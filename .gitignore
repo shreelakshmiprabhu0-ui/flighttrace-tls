@@ -19,3 +19,6 @@ outputs/reports/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 *.zip
+
+# Generated research reports and plots
+outputs/

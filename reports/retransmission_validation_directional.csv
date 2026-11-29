@@ -1,0 +1,6 @@
+run_id,config_id,loss_rate_percent,repeat_index,capture_point,packet_number,direction,sequence_start,sequence_end,payload_bytes,earlier_matching_packet,payload_identical,time_difference_ms,peer_capture_match,peer_packet_number,peer_timestamp,validation_status
+pilot-dir__C1_X25519_direct_loss3_server_to_client__r0002,C1,3.0,2,server,16,server_to_client,338582838,338582862,24,13,True,143.92828941345215,True,15,1794471139.9518313,IDENTICAL_RETRANSMISSION_CONFIRMED
+pilot-dir__C3_X25519MLKEM768_direct_loss3_client_to_server__r0002,C3,3.0,2,client,5,client_to_server,493349508,493350929,1421,4,True,267.24886894226074,True,4,1794471146.9671495,IDENTICAL_RETRANSMISSION_CONFIRMED
+pilot-dir__C4_X25519MLKEM768_forced_hrr_loss3_server_to_client__r0001,C4,3.0,1,server,11,server_to_client,781787366,781788365,999,10,True,135.68639755249023,True,10,1794471111.8569639,IDENTICAL_RETRANSMISSION_CONFIRMED
+pilot-dir__C4_X25519MLKEM768_forced_hrr_loss3_server_to_client__r0001,C4,3.0,1,server,26,server_to_client,781788365,781788620,255,16,True,142.26126670837402,True,25,1794471112.1570716,IDENTICAL_RETRANSMISSION_CONFIRMED
+pilot-dir__C4_X25519MLKEM768_forced_hrr_loss3_server_to_client__r0002,C4,3.0,2,server,11,server_to_client,2596051339,2596052338,999,10,True,110.43262481689453,True,10,1794471156.3100977,IDENTICAL_RETRANSMISSION_CONFIRMED
