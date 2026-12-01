@@ -56,10 +56,9 @@ def validate_handshake(
         or bool(re.search(r"HelloRetryRequest", combined, re.IGNORECASE))
     )
 
-    hello_count = (
-        count_client_hellos(client_log)
-        + count_client_hellos(server_log)
-    )
+    # Count only client-sent ClientHello messages.
+    # The server log records the same messages when received.
+    hello_count = count_client_hellos(client_log)
 
     negotiated = extract_negotiated_group(client_log, server_log)
     expected_group = profile["expected_group"]
@@ -72,6 +71,8 @@ def validate_handshake(
 
     hrr_matches = hrr_observed == bool(profile["expected_hrr"])
 
+    expected_hello_count = 2 if profile["expected_hrr"] else 1
+
     checks = {
         "server_started": bool(server_started),
         "handshake_completed": bool(handshake_completed),
@@ -80,7 +81,7 @@ def validate_handshake(
         "negotiated_group_matches": group_matches,
         "hrr_matches_profile": hrr_matches,
         "two_client_hellos_observed_for_hrr": (
-            hello_count >= 2 if profile["expected_hrr"] else True
+            hello_count == expected_hello_count
         ),
     }
 

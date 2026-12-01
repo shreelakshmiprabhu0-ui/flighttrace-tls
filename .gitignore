@@ -11,6 +11,10 @@ venv/
 *.keys
 data/raw/*
 data/processed/*
+# Keep generated experiment datasets local
+data/*
+!data/raw/
+!data/processed/
 outputs/tables/*
 outputs/figures/*
 outputs/reports/*
