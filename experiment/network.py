@@ -101,12 +101,20 @@ def netem_args(delay_ms: float, loss_percent: float, limit: int) -> List[str]:
 class NetworkEnvironment:
     """Creates, impairs, and always tears down the per-run network."""
 
-    def __init__(self, executor: Executor, run_config: Dict[str, Any], disable_offloads: bool = True):
+    def __init__(
+        self,
+        executor: Executor,
+        run_config: Dict[str, Any],
+        disable_offloads: bool = True,
+    ):
         self.ex = executor
         self.rc = run_config
         self.topo = Topology.for_run(run_config["run_id"])
         self.disable_offloads = disable_offloads
-        self.loss = directional_loss(float(run_config["loss_rate_percent"]), run_config["loss_direction"])
+        self.loss = directional_loss(
+            float(run_config["loss_rate_percent"]),
+            run_config["loss_direction"],
+        )
         self.delay_ms = float(run_config["rtt_ms"]) / 2.0
         self.limit = int(run_config.get("queue_limit_packets", 1000))
         self.mtu = int(run_config["mtu_bytes"])
@@ -116,18 +124,27 @@ class NetworkEnvironment:
         self._created = False
 
     # ------------------------------------------------------------------ setup
-    def setup(self) -> None:
-        self._created = True  # from here on, teardown must run even if setup fails midway
+    def setup(self, apply_impairment: bool = True) -> None:
+        self._created = True
         try:
             self._create_topology()
             self._configure_addresses_and_routes()
+
             if self.disable_offloads:
                 self._disable_offloads()
-            self._check_connectivity()  # before impairment, so random loss cannot fail it
-            self._apply_netem()
+
+            self._check_connectivity()
+
+            if apply_impairment:
+                self._apply_netem()
+
         except BaseException:
             self.teardown()
             raise
+
+    def apply_impairment(self) -> None:
+        """Apply configured network delay and packet loss."""
+        self._apply_netem()
 
     def _ip(self, *args: Any, ns: str | None = None, check: bool = True):
         cmd = ["ip", *map(str, args)]
@@ -137,34 +154,57 @@ class NetworkEnvironment:
 
     def _create_topology(self) -> None:
         t = self.topo
+
         for ns in (t.ns_client, t.ns_router, t.ns_server):
             self._ip("netns", "add", ns)
+
         # Create each veth pair directly inside its target namespaces (no stray root-ns links).
-        self._ip("link", "add", t.if_client, "netns", t.ns_client, "type", "veth",
-                 "peer", "name", t.if_router_c, "netns", t.ns_router)
-        self._ip("link", "add", t.if_server, "netns", t.ns_server, "type", "veth",
-                 "peer", "name", t.if_router_s, "netns", t.ns_router)
+        self._ip(
+            "link", "add", t.if_client, "netns", t.ns_client, "type", "veth",
+            "peer", "name", t.if_router_c, "netns", t.ns_router,
+        )
+        self._ip(
+            "link", "add", t.if_server, "netns", t.ns_server, "type", "veth",
+            "peer", "name", t.if_router_s, "netns", t.ns_router,
+        )
 
     def _configure_addresses_and_routes(self) -> None:
         t = self.topo
+
         plan = [
             (t.ns_client, t.if_client, f"{t.client_ip}/24"),
             (t.ns_router, t.if_router_c, f"{t.router_c_ip}/24"),
             (t.ns_router, t.if_router_s, f"{t.router_s_ip}/24"),
             (t.ns_server, t.if_server, f"{t.server_ip}/24"),
         ]
+
         for ns in (t.ns_client, t.ns_router, t.ns_server):
             self._ip("link", "set", "lo", "up", ns=ns)
+
         for ns, ifname, addr in plan:
             self._ip("addr", "add", addr, "dev", ifname, ns=ns)
             self._ip("link", "set", ifname, "mtu", self.mtu, "up", ns=ns)
-        self.ex.run(netns_exec(t.ns_router, ["sysctl", "-q", "-w", "net.ipv4.ip_forward=1"]))
+
+        self.ex.run(
+            netns_exec(
+                t.ns_router,
+                ["sysctl", "-q", "-w", "net.ipv4.ip_forward=1"],
+            )
+        )
+
         # advmss pins the MSS we advertise/use so it matches the recorded mss_bytes.
-        self._ip("route", "add", "10.200.2.0/24", "via", t.router_c_ip, "advmss", self.mss, ns=t.ns_client)
-        self._ip("route", "add", "10.200.1.0/24", "via", t.router_s_ip, "advmss", self.mss, ns=t.ns_server)
+        self._ip(
+            "route", "add", "10.200.2.0/24",
+            "via", t.router_c_ip, "advmss", self.mss, ns=t.ns_client,
+        )
+        self._ip(
+            "route", "add", "10.200.1.0/24",
+            "via", t.router_s_ip, "advmss", self.mss, ns=t.ns_server,
+        )
 
     def _disable_offloads(self) -> None:
         t = self.topo
+
         for ns, ifname in (
             (t.ns_client, t.if_client),
             (t.ns_router, t.if_router_c),
@@ -172,36 +212,79 @@ class NetworkEnvironment:
             (t.ns_server, t.if_server),
         ):
             res = self.ex.run(
-                netns_exec(ns, ["ethtool", "-K", ifname, "gso", "off", "tso", "off", "gro", "off", "lro", "off"]),
+                netns_exec(
+                    ns,
+                    ["ethtool", "-K", ifname, "gso", "off", "tso", "off",
+                     "gro", "off", "lro", "off"],
+                ),
                 check=False,
             )
+
             if res.returncode == 127:
-                self.warnings.append("ethtool not installed: offloads NOT disabled; segment counts may be distorted")
+                self.warnings.append(
+                    "ethtool not installed: offloads NOT disabled; segment counts may be distorted"
+                )
                 return
+
             if res.returncode != 0:
-                self.warnings.append(f"ethtool could not change offloads on {ifname}: {res.stderr.strip()}")
+                self.warnings.append(
+                    f"ethtool could not change offloads on {ifname}: {res.stderr.strip()}"
+                )
 
     def _check_connectivity(self) -> None:
         t = self.topo
-        res = self.ex.run(netns_exec(t.ns_client, ["ping", "-c", "1", "-W", "2", t.server_ip]), check=False)
+
+        res = self.ex.run(
+            netns_exec(
+                t.ns_client,
+                ["ping", "-c", "1", "-W", "2", t.server_ip],
+            ),
+            check=False,
+        )
+
         if res.returncode == 127:
-            self.warnings.append("ping not installed: connectivity not verified before impairment")
+            self.warnings.append(
+                "ping not installed: connectivity not verified before impairment"
+            )
         elif res.returncode != 0:
-            raise NetworkError(f"client cannot reach server before impairment: {res.stderr or res.stdout}")
+            raise NetworkError(
+                f"client cannot reach server before impairment: {res.stderr or res.stdout}"
+            )
 
     def _apply_netem(self) -> None:
         t = self.topo
-        # client->server traffic leaves the router on if_router_s; server->client on if_router_c.
-        for ifname, direction in ((t.if_router_s, "client_to_server"), (t.if_router_c, "server_to_client")):
-            args = netem_args(self.delay_ms, self.loss[direction], self.limit)
-            self.ex.run(netns_exec(t.ns_router, ["tc", "qdisc", "add", "dev", ifname, "root", *args]))
+
+        # client->server traffic leaves the router on if_router_s;
+        # server->client traffic leaves on if_router_c.
+        for ifname, direction in (
+            (t.if_router_s, "client_to_server"),
+            (t.if_router_c, "server_to_client"),
+        ):
+            args = netem_args(
+                self.delay_ms,
+                self.loss[direction],
+                self.limit,
+            )
+            self.ex.run(
+                netns_exec(
+                    t.ns_router,
+                    ["tc", "qdisc", "add", "dev", ifname, "root", *args],
+                )
+            )
 
     def reset_netem(self) -> None:
         """Delete and re-add the netem qdiscs so their counters restart at zero
         (used after the ping quality gate so netem_stats covers only the handshake)."""
         t = self.topo
+
         for ifname in (t.if_router_s, t.if_router_c):
-            self.ex.run(netns_exec(t.ns_router, ["tc", "qdisc", "del", "dev", ifname, "root"]))
+            self.ex.run(
+                netns_exec(
+                    t.ns_router,
+                    ["tc", "qdisc", "del", "dev", ifname, "root"],
+                )
+            )
+
         self._apply_netem()
 
     # --------------------------------------------------------------- evidence
@@ -209,50 +292,87 @@ class NetworkEnvironment:
         """Raw `tc -s qdisc` output per router interface (includes netem drop counters)."""
         t = self.topo
         out = {}
-        for key, ifname in (("client_to_server", t.if_router_s), ("server_to_client", t.if_router_c)):
+
+        for key, ifname in (
+            ("client_to_server", t.if_router_s),
+            ("server_to_client", t.if_router_c),
+        ):
             res = self.ex.run(
-                netns_exec(t.ns_router, ["tc", "-s", "qdisc", "show", "dev", ifname]), check=False
+                netns_exec(
+                    t.ns_router,
+                    ["tc", "-s", "qdisc", "show", "dev", ifname],
+                ),
+                check=False,
             )
             out[key] = res.stdout.strip()
+
         return out
 
     def tcp_settings_snapshot(self) -> Dict[str, Dict[str, str]]:
         t = self.topo
         snap: Dict[str, Dict[str, str]] = {}
-        for label, ns in (("client", t.ns_client), ("server", t.ns_server)):
+
+        for label, ns in (
+            ("client", t.ns_client),
+            ("server", t.ns_server),
+        ):
             vals = {}
+
             for key in TCP_SYSCTLS:
-                res = self.ex.run(netns_exec(ns, ["sysctl", "-n", f"net.ipv4.{key}"]), check=False)
+                res = self.ex.run(
+                    netns_exec(ns, ["sysctl", "-n", f"net.ipv4.{key}"]),
+                    check=False,
+                )
                 if res.returncode == 0 and res.stdout.strip():
                     vals[key] = res.stdout.strip()
+
             snap[label] = vals
+
         return snap
 
     def offload_report(self) -> Dict[str, str]:
         t = self.topo
         rep = {}
-        for label, ns, ifname in (("client", t.ns_client, t.if_client), ("server", t.ns_server, t.if_server)):
-            res = self.ex.run(netns_exec(ns, ["ethtool", "-k", ifname]), check=False)
+
+        for label, ns, ifname in (
+            ("client", t.ns_client, t.if_client),
+            ("server", t.ns_server, t.if_server),
+        ):
+            res = self.ex.run(
+                netns_exec(ns, ["ethtool", "-k", ifname]),
+                check=False,
+            )
+
             keep = [
                 ln.strip()
                 for ln in res.stdout.splitlines()
                 if ln.split(":")[0].strip() in (
-                    "tcp-segmentation-offload", "generic-segmentation-offload",
-                    "generic-receive-offload", "large-receive-offload",
+                    "tcp-segmentation-offload",
+                    "generic-segmentation-offload",
+                    "generic-receive-offload",
+                    "large-receive-offload",
                 )
             ]
+
             rep[label] = "; ".join(keep)
+
         return rep
 
     def describe(self) -> Dict[str, Any]:
         t = self.topo
+
         return {
             "mode": "netns",
             "topology": {
-                "client_ns": t.ns_client, "router_ns": t.ns_router, "server_ns": t.ns_server,
-                "client_if": t.if_client, "server_if": t.if_server,
-                "router_if_to_client": t.if_router_c, "router_if_to_server": t.if_router_s,
-                "client_ip": t.client_ip, "server_ip": t.server_ip,
+                "client_ns": t.ns_client,
+                "router_ns": t.ns_router,
+                "server_ns": t.ns_server,
+                "client_if": t.if_client,
+                "server_if": t.if_server,
+                "router_if_to_client": t.if_router_c,
+                "router_if_to_server": t.if_router_s,
+                "client_ip": t.client_ip,
+                "server_ip": t.server_ip,
             },
             "impairment": {
                 "tool": "tc netem",
@@ -272,6 +392,7 @@ class NetworkEnvironment:
     def adapter_info(self) -> Dict[str, Any]:
         """What Person 2's adapter needs to launch client/server inside the namespaces."""
         t = self.topo
+
         return {
             "mode": "netns",
             "client_ns": t.ns_client,
@@ -285,17 +406,30 @@ class NetworkEnvironment:
     def teardown(self) -> List[str]:
         """Delete all three namespaces (veth pairs go with them). Never raises."""
         errors: List[str] = []
+
         if not self._created:
             return errors
+
         t = self.topo
+
         for ns in (t.ns_client, t.ns_router, t.ns_server):
             try:
-                res = self.ex.run(["ip", "netns", "del", ns], check=False)
+                res = self.ex.run(
+                    ["ip", "netns", "del", ns],
+                    check=False,
+                )
+
                 # rc!=0 is expected if setup failed before this namespace existed
-                if res.returncode not in (0,) and "No such file" not in res.stderr and not self.ex.dry_run:
+                if (
+                    res.returncode not in (0,)
+                    and "No such file" not in res.stderr
+                    and not self.ex.dry_run
+                ):
                     errors.append(f"ip netns del {ns}: {res.stderr.strip()}")
+
             except Exception as exc:  # cleanup must not mask the original error
                 errors.append(f"ip netns del {ns}: {exc}")
+
         self._created = False
         return errors
 
@@ -311,9 +445,12 @@ def cleanup_stale(executor: Executor) -> List[str]:
     """Remove leftover namespaces from crashed runs (names start with NS_PREFIX)."""
     res = executor.run(["ip", "netns", "list"], check=False)
     removed = []
+
     for line in res.stdout.splitlines():
         name = line.split()[0] if line.split() else ""
+
         if name.startswith(NS_PREFIX):
             executor.run(["ip", "netns", "del", name], check=False)
             removed.append(name)
+
     return removed
