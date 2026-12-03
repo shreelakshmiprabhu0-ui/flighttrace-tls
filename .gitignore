@@ -1,28 +1,40 @@
+# Python
 __pycache__/
 *.py[cod]
 .venv/
 venv/
-.env
+.pytest_cache/
+.coverage
+
+# Environment and credentials
+.env*
+!.env.example
 *.key
 *.pem
 *.p12
+*.pfx
+*.crt
+*.keys
+*.keylog
+*keylog*
+*.secret
+
+# Packet captures
 *.pcap
 *.pcapng
-*.keys
+
+# Local experiment datasets
 data/raw/*
 data/processed/*
-# Keep generated experiment datasets local
 data/*
 !data/raw/
 !data/processed/
-outputs/tables/*
-outputs/figures/*
-outputs/reports/*
-.pytest_cache/
-.coverage
 !data/raw/.gitkeep
 !data/processed/.gitkeep
-*.zip
 
-# Generated research reports and plots
+# Generated outputs
 outputs/
+
+# Archives and temporary files
+*.zip
+*.bak

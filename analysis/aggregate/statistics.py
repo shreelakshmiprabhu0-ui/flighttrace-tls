@@ -23,7 +23,7 @@ def bootstrap_ci(values, statistic=np.median, seed=20261116, iterations=2000, co
 
 
 def summarise_by_condition(df: pd.DataFrame) -> pd.DataFrame:
-    keys = [c for c in ["key_exchange", "handshake_mode", "loss_rate_percent", "loss_direction"] if c in df]
+    keys = [c for c in ["dataset","key_exchange", "handshake_mode", "loss_rate_percent", "loss_direction"] if c in df]
     rows=[]
     for key, group in df.groupby(keys, dropna=False):
         if not isinstance(key, tuple): key=(key,)

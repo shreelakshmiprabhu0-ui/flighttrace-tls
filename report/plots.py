@@ -32,11 +32,17 @@ CONFIG_COLORS = {
     ("X25519MLKEM768", "direct"): "#3A923A",
     ("X25519MLKEM768", "forced_hrr"): "#C83E4D",
 }
-
 REPEAT_MARKERS = {
     1: "o",
     2: "s",
+    3: "^",
+    4: "D",
+    5: "P",
+    6: "v",
 }
+
+
+SUCCESS_OFFSETS = [-0.18, -0.06, 0.06, 0.18]
 
 
 def short_name(key_exchange, handshake_mode):
@@ -53,9 +59,9 @@ def repeat_marker(value):
     try:
         repeat = int(value)
     except (TypeError, ValueError):
-        repeat = 1
+        return "x"
 
-    return REPEAT_MARKERS.get(repeat, "D")
+    return REPEAT_MARKERS.get(repeat, "x")
 
 
 def make_success_plot(df, out):
@@ -74,14 +80,26 @@ def make_success_plot(df, out):
     if data.empty:
         return None
 
+    data["handshake_success"] = pd.to_numeric(
+        data["handshake_success"], errors="coerce"
+    )
+    data = data.dropna(subset=["handshake_success"])
+
+    if data.empty:
+        return None
+
     fig, axes = plt.subplots(
-        1, 3, figsize=(16, 5), sharey=True
+        1, 3, figsize=(18, 5.5), sharey=True
     )
 
     for ax, direction in zip(axes, DIRECTIONS):
         subset = data[data["loss_direction"] == direction]
 
-        for key_exchange, mode in CONFIG_ORDER:
+        loss_levels = sorted(
+            subset["loss_rate_percent"].unique()
+        )
+
+        for config_index, (key_exchange, mode) in enumerate(CONFIG_ORDER):
             group = subset[
                 (subset["key_exchange"] == key_exchange)
                 & (subset["handshake_mode"] == mode)
@@ -92,47 +110,75 @@ def make_success_plot(df, out):
 
             summary = (
                 group.groupby("loss_rate_percent")["handshake_success"]
-                .agg(["mean", "count"])
+                .agg(["mean", "sum", "count"])
                 .reset_index()
                 .sort_values("loss_rate_percent")
             )
 
+            offset = SUCCESS_OFFSETS[config_index]
+            x_values = summary["loss_rate_percent"] + offset
+            color = config_color(key_exchange, mode)
+
             ax.plot(
-                summary["loss_rate_percent"],
+                x_values,
                 summary["mean"],
                 marker="o",
-                linewidth=1.8,
+                linewidth=1.7,
                 markersize=6,
-                color=config_color(key_exchange, mode),
+                color=color,
                 label=short_name(key_exchange, mode),
+                zorder=3,
             )
 
-            for _, row in summary.iterrows():
+            for x, (_, row) in zip(x_values, summary.iterrows()):
+                successes = int(row["sum"])
+                total = int(row["count"])
+
                 ax.annotate(
-                    f"n={int(row['count'])}",
-                    (row["loss_rate_percent"], row["mean"]),
-                    xytext=(0, 8),
+                    f"{successes}/{total}",
+                    (x, row["mean"]),
+                    xytext=(0, 9),
                     textcoords="offset points",
                     ha="center",
-                    fontsize=8,
+                    fontsize=7,
+                    color=color,
+                    fontweight="bold",
                 )
 
         ax.set_title(direction.replace("_", " ").title())
         ax.set_xlabel("Configured packet loss (%)")
-        ax.set_ylim(-0.05, 1.15)
-        ax.set_xticks(sorted(subset["loss_rate_percent"].unique()))
+        ax.set_ylim(-0.08, 1.18)
+        ax.set_yticks([0, 0.25, 0.5, 0.75, 1.0])
+        ax.set_xticks(loss_levels)
+        ax.set_xticklabels([f"{x:g}" for x in loss_levels])
         ax.grid(axis="y", alpha=0.25)
 
+        if loss_levels:
+            ax.set_xlim(min(loss_levels) - 0.4, max(loss_levels) + 0.4)
+
     axes[0].set_ylabel("Handshake success proportion")
-    axes[-1].legend(title="Configuration", fontsize=8)
+
+    handles, labels = axes[-1].get_legend_handles_labels()
+    fig.legend(
+        handles,
+        labels,
+        title="Configuration",
+        loc="upper center",
+        bbox_to_anchor=(0.5, 0.98),
+        ncol=4,
+        frameon=False,
+        fontsize=9,
+    )
 
     fig.suptitle(
-        "TLS 1.3 handshake success by configuration and loss direction"
+        "TLS 1.3 handshake success by configuration and loss direction",
+        y=1.08,
     )
-    fig.tight_layout()
+
+    fig.tight_layout(rect=[0, 0, 1, 0.88])
 
     path = out / "success_rate.png"
-    fig.savefig(path, dpi=250, bbox_inches="tight")
+    fig.savefig(path, dpi=300, bbox_inches="tight")
     plt.close(fig)
     return path
 
@@ -172,7 +218,7 @@ def make_metric_plot(df, out, metric, filename, title, ylabel):
         )
 
     fig, axes = plt.subplots(
-        1, 3, figsize=(21, 7), sharey=False
+        1, 3, figsize=(22, 7.5), sharey=False
     )
 
     for ax, direction in zip(axes, DIRECTIONS):
@@ -200,24 +246,22 @@ def make_metric_plot(df, out, metric, filename, title, ylabel):
             positions, categories
         ):
             color = config_color(key_exchange, mode)
+            group = group.reset_index(drop=True)
+            sample_count = len(group)
 
-            # Plot each experimental repetition separately.
-            for _, row in group.iterrows():
-                repeat = row["repeat_index"]
+            # Centre all observations around their category.
+            spacing = 0.07
 
-                try:
-                    repeat_number = int(repeat)
-                except (TypeError, ValueError):
-                    repeat_number = 1
-
-                # Small horizontal offset separates repeated runs.
-                jitter = (repeat_number - 1.5) * 0.16
+            for index, row in group.iterrows():
+                jitter = (
+                    index - (sample_count - 1) / 2
+                ) * spacing
 
                 ax.scatter(
                     x + jitter,
                     row[metric],
                     color=color,
-                    marker=repeat_marker(repeat),
+                    marker=repeat_marker(row["repeat_index"]),
                     s=75,
                     edgecolors="black",
                     linewidths=0.45,
@@ -225,7 +269,6 @@ def make_metric_plot(df, out, metric, filename, title, ylabel):
                     zorder=3,
                 )
 
-            # Median uses the same configuration colour.
             median = group[metric].median()
 
             ax.hlines(
@@ -239,13 +282,13 @@ def make_metric_plot(df, out, metric, filename, title, ylabel):
 
             labels.append(
                 f"{short_name(key_exchange, mode)}\n"
-                f"{loss:g}%  (n={len(group)})"
+                f"{loss:g}% (n={sample_count})"
             )
 
         ax.set_xticks(positions)
         ax.set_xticklabels(
             labels,
-            rotation=40,
+            rotation=35,
             ha="right",
             fontsize=8,
         )
@@ -259,7 +302,6 @@ def make_metric_plot(df, out, metric, filename, title, ylabel):
         if categories:
             ax.set_xlim(-0.6, len(categories) - 0.4)
 
-    # Configuration legend.
     config_handles = [
         plt.Line2D(
             [0], [0],
@@ -271,7 +313,6 @@ def make_metric_plot(df, out, metric, filename, title, ylabel):
         for key, mode in CONFIG_ORDER
     ]
 
-    # Repeat legend.
     repeat_handles = [
         plt.Line2D(
             [0], [0],
@@ -287,22 +328,22 @@ def make_metric_plot(df, out, metric, filename, title, ylabel):
     fig.legend(
         handles=config_handles + repeat_handles,
         loc="upper center",
-        bbox_to_anchor=(0.5, 0.94),
-        ncol=6,
+        bbox_to_anchor=(0.5, 0.98),
+        ncol=5,
         frameon=False,
-        fontsize=9,
+        fontsize=8,
     )
 
     fig.suptitle(
         f"{title}\n"
         "Dots = individual runs; horizontal marks = group medians",
-        y=1.02,
+        y=1.06,
     )
 
-    fig.tight_layout(rect=[0, 0, 1, 0.87])
+    fig.tight_layout(rect=[0, 0, 1, 0.88])
 
     path = out / filename
-    fig.savefig(path, dpi=250, bbox_inches="tight")
+    fig.savefig(path, dpi=300, bbox_inches="tight")
     plt.close(fig)
     return path
 
