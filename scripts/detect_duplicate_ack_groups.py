@@ -1,12 +1,8 @@
+import argparse
 import csv
 from pathlib import Path
 from collections import Counter
 from scapy.all import rdpcap, TCP, IP, IPv6
-
-RAW_DIR = Path("data/raw")
-OUTPUT = Path("reports/duplicate_ack_groups.csv")
-OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-
 
 def get_ip(packet):
     if IP in packet:
@@ -51,11 +47,27 @@ def get_info(packet, number):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input-root", type=Path, default=Path("data/raw"))
+    parser.add_argument("--output", type=Path, default=Path("reports/duplicate_ack_groups.csv"))
+    parser.add_argument("--overwrite", action="store_true", help="Replace the selected output CSV if it exists.")
+    args = parser.parse_args()
+    input_root = args.input_root.resolve()
+    output_path = args.output.resolve()
+    if args.output.is_symlink():
+        parser.error("output path must not be a symlink")
+    if output_path == input_root or input_root in output_path.parents:
+        parser.error("output path must remain outside the input evidence tree")
+    if args.output.exists() and not args.overwrite:
+        parser.error(f"output already exists: {args.output}; choose another --output or pass --overwrite")
+    if not args.input_root.is_dir():
+        parser.error(f"input root is not a directory: {args.input_root}")
+
     groups = []
     total_pure_acks = 0
     total_packets = 0
 
-    for pcap_path in sorted(RAW_DIR.glob("pilot-real__*/*.pcap")):
+    for pcap_path in sorted(args.input_root.glob("pilot-real__*/*.pcap")):
         run_dir = pcap_path.parent
         capture_point = pcap_path.stem
 
@@ -175,7 +187,8 @@ def main():
         "ack_advance_packet", "next_ack_number", "status",
     ]
 
-    with OUTPUT.open("w", newline="", encoding="utf-8") as file:
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=fields)
         writer.writeheader()
         writer.writerows(groups)
@@ -192,7 +205,7 @@ def main():
     for status, count in status_counts.items():
         print(f"{status}: {count}")
 
-    print(f"\nCSV saved to: {OUTPUT}")
+    print(f"\nCSV saved to: {args.output}")
 
 
 if __name__ == "__main__":

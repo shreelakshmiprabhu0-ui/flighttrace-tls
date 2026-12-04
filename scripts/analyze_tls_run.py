@@ -17,7 +17,10 @@ def load_manifest(run_dir: Path) -> dict[str, Any]:
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Manifest not found: {manifest_path}")
 
-    return json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise ValueError(f"Manifest must contain a JSON object: {manifest_path}")
+    return manifest
 
 
 def validate_endpoint(
@@ -51,6 +54,7 @@ def validate_endpoint(
 def analyze_run(
     run_dir: Path,
     output_root: Path,
+    overwrite: bool = False,
 ) -> dict[str, Any]:
 
     run_dir = run_dir.resolve()
@@ -60,6 +64,15 @@ def analyze_run(
 
     config = manifest.get("config", {})
     run_id = manifest.get("run_id", run_dir.name)
+    if (
+        not isinstance(run_id, str)
+        or not run_id.strip()
+        or run_id in {".", ".."}
+        or Path(run_id).name != run_id
+        or "/" in run_id
+        or "\\" in run_id
+    ):
+        raise ValueError(f"Unsafe run_id for TLS analysis output path: {run_id!r}")
 
     handshake_mode = config.get("handshake_mode")
     expected_hrr = handshake_mode == "forced_hrr"
@@ -68,6 +81,32 @@ def analyze_run(
     if handshake_mode not in {"direct", "forced_hrr"}:
         raise ValueError(
             f"Unsupported handshake mode in manifest: {handshake_mode}"
+        )
+
+    output_dir = (output_root / run_id).resolve()
+    if output_root not in output_dir.parents:
+        raise ValueError(
+            f"TLS analysis output path escapes the selected output root: {output_dir}"
+        )
+    # Never place derived TLS files inside (or over) the source run directory.
+    if (
+        output_dir == run_dir
+        or run_dir in output_dir.parents
+        or output_dir in run_dir.parents
+    ):
+        raise ValueError(
+            f"TLS analysis output overlaps source run directory: {output_dir} vs {run_dir}"
+        )
+    output_files = [
+        output_dir / "client_tls.json",
+        output_dir / "server_tls.json",
+        output_dir / "analysis_summary.json",
+    ]
+    collisions = [path for path in output_files if path.exists()]
+    if collisions and not overwrite:
+        raise FileExistsError(
+            "TLS analysis output already exists; choose a new output root or pass overwrite=True: "
+            + ", ".join(str(path) for path in collisions)
         )
 
     captures = analyze_run_captures(run_dir)
@@ -115,21 +154,24 @@ def analyze_run(
         "validation_passed": client_passed and server_passed,
     }
 
-    output_dir = output_root / run_id
     output_dir.mkdir(parents=True, exist_ok=True)
 
     for endpoint in ("client", "server"):
         output_file = output_dir / f"{endpoint}_tls.json"
-        output_file.write_text(
+        temporary = output_file.with_suffix(output_file.suffix + ".tmp")
+        temporary.write_text(
             json.dumps(captures[endpoint], indent=2) + "\n",
             encoding="utf-8",
         )
+        temporary.replace(output_file)
 
     summary_file = output_dir / "analysis_summary.json"
-    summary_file.write_text(
+    temporary = summary_file.with_suffix(summary_file.suffix + ".tmp")
+    temporary.write_text(
         json.dumps(summary, indent=2) + "\n",
         encoding="utf-8",
     )
+    temporary.replace(summary_file)
 
     return summary
 
@@ -144,12 +186,18 @@ def main() -> None:
         default="data/tls_analysis",
         help="Output directory (default: data/tls_analysis)",
     )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Replace existing files for this run in the selected output root.",
+    )
 
     args = parser.parse_args()
 
     summary = analyze_run(
         Path(args.run_dir),
         Path(args.output_root),
+        overwrite=args.overwrite,
     )
 
     print(json.dumps(summary, indent=2))

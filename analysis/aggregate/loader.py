@@ -18,6 +18,11 @@ def _normalise_roots(run_roots: str | Path | Iterable[str | Path]) -> list[Path]
     return roots
 
 
+def _paths_overlap(left: Path, right: Path) -> bool:
+    a, b = left.resolve(), right.resolve()
+    return a == b or a in b.parents or b in a.parents
+
+
 def _dataset_name(root: Path) -> str:
     return {"final_primary": "primary", "final_directional": "directional"}.get(root.name, root.name)
 
@@ -72,15 +77,37 @@ def load_run(run_dir: str | Path) -> dict:
 
 
 def build_dataset(run_root, output_dir, experiment_ids=None,
-                  keep_gate_failed=False, keep_environment_failed=False) -> dict:
+                  keep_gate_failed=False, keep_environment_failed=False,
+                  overwrite=False) -> dict:
     """Aggregate runs; structural errors are fatal, not warning-only inclusions."""
-    from .validation import validate_run
+    from .validation import validate_manifest, validate_run
     from .metrics import extract_metrics
     import pandas as pd
 
     roots = _normalise_roots(run_root)
     allowed_experiment_ids = {str(value) for value in (experiment_ids or [])}
-    out = Path(output_dir)
+    out = Path(output_dir).resolve()
+    for root in roots:
+        if _paths_overlap(out, root):
+            raise ValueError(
+                f"Aggregation output directory must not overlap source evidence root: {out} vs {root.resolve()}"
+            )
+    generated_names = (
+        "results.csv", "results.json", "run_inventory.csv", "aggregation_warnings.json"
+    )
+    generated_paths = [out / name for name in generated_names]
+    escaped_outputs = [path for path in generated_paths if out not in path.resolve().parents]
+    if escaped_outputs:
+        raise ValueError(
+            "Aggregation output file resolves outside the selected output directory: "
+            + ", ".join(str(path) for path in escaped_outputs)
+        )
+    existing_outputs = [path for path in generated_paths if path.exists()]
+    if existing_outputs and not overwrite:
+        raise FileExistsError(
+            "Aggregation output already exists; choose a new output directory or pass overwrite=True: "
+            + ", ".join(str(path) for path in existing_outputs)
+        )
     out.mkdir(parents=True, exist_ok=True)
     rows, inventory, warnings = [], [], []
 
@@ -89,10 +116,7 @@ def build_dataset(run_root, output_dir, experiment_ids=None,
         for folder in discover_runs(root, allowed_experiment_ids):
             loaded = load_run(folder)
             manifest, analysis = loaded["manifest"], loaded["analysis"]
-            errors = list(loaded["errors"])
-            if manifest is not None and analysis is not None:
-                errors.extend(validate_run(folder, manifest, analysis))
-
+            load_errors = list(loaded["errors"])
             status = (manifest or {}).get("status")
             environment = (manifest or {}).get("environment_quality") or {}
             tls_validation = (manifest or {}).get("tls_validation") or {}
@@ -104,14 +128,43 @@ def build_dataset(run_root, output_dir, experiment_ids=None,
             config = (manifest or {}).get("config") or {}
             experiment_id = config.get("experiment_id") if isinstance(config, dict) else None
 
+            # Evaluate every applicable reason independently. In particular, a failed
+            # environment gate must remain visible when the corresponding analysis is absent.
+            reasons = []
+            if manifest is None:
+                reasons.append("invalid_manifest")
+                reasons.extend(load_errors or [])
+            else:
+                if status != "completed":
+                    reasons.append(f"status_{status or 'unknown'}")
+                if environment.get("netem_applied_after_quality_check") is not True:
+                    reasons.append("netem_order_gate_failed")
+                if environment.get("passed") is not True:
+                    reasons.append("environment_gate_failed")
+                if tls_validation.get("validation_passed") is not True:
+                    reasons.append("tls_validation_gate_failed")
+                if allowed_experiment_ids and experiment_id is None:
+                    reasons.append("missing_experiment_id_for_filter")
+
+                manifest_errors = manifest.get("errors", [])
+                if isinstance(manifest_errors, list):
+                    reasons.extend(
+                        f"manifest_error:{item}" for item in manifest_errors if str(item).strip()
+                    )
+                elif manifest_errors:
+                    reasons.append("manifest_errors_field_invalid")
+
+                if analysis is None:
+                    structural_errors = validate_manifest(folder, manifest)
+                    reasons.extend(f"structural_validation:{item}" for item in structural_errors)
+                    reasons.extend(load_errors or ["missing_or_invalid_analysis"])
+                else:
+                    # Validate the manifest and analysis as one linked evidence unit.
+                    structural_errors = validate_run(folder, manifest, analysis)
+                    reasons.extend(f"structural_validation:{item}" for item in structural_errors)
+
             if manifest is None:
                 disposition = "excluded_invalid_manifest"
-            elif analysis is None:
-                disposition = "excluded_missing_or_invalid_analysis"
-            elif errors:
-                disposition = "excluded_structural_validation"
-            elif allowed_experiment_ids and experiment_id is None:
-                disposition = "excluded_missing_experiment_id_for_filter"
             elif status != "completed":
                 disposition = f"excluded_status_{status or 'unknown'}"
             elif environment.get("netem_applied_after_quality_check") is not True:
@@ -120,6 +173,14 @@ def build_dataset(run_root, output_dir, experiment_ids=None,
                 disposition = "excluded_environment_gate"
             elif tls_validation.get("validation_passed") is not True and not keep_gate_failed:
                 disposition = "excluded_tls_validation"
+            elif manifest.get("errors"):
+                disposition = "excluded_manifest_errors"
+            elif any(item.startswith("structural_validation:") for item in reasons):
+                disposition = "excluded_structural_validation"
+            elif analysis is None:
+                disposition = "excluded_missing_or_invalid_analysis"
+            elif allowed_experiment_ids and experiment_id is None:
+                disposition = "excluded_missing_experiment_id_for_filter"
             else:
                 env_override = environment.get("passed") is not True
                 tls_override = tls_validation.get("validation_passed") is not True
@@ -146,12 +207,12 @@ def build_dataset(run_root, output_dir, experiment_ids=None,
                 "folder": folder.name,
                 "disposition": disposition,
                 "overrides": "; ".join(override_labels),
-                "reasons": "; ".join(errors) if errors else disposition,
+                "reasons": "; ".join(reasons) if reasons else disposition,
             })
 
             if disposition.startswith("excluded"):
                 warnings.append({"dataset": dataset, "run_id": run_id,
-                                 "warning": disposition, "details": errors})
+                                 "warning": disposition, "details": reasons})
                 continue
 
             row = extract_metrics(folder, manifest, analysis)

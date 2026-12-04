@@ -1,0 +1,12 @@
+{
+  "dry_run": false,
+  "discovered_runs": 121,
+  "accepted_runs": 120,
+  "excluded_runs": 1,
+  "successfully_analyzed_runs": 118,
+  "analysis_failed_runs": 2,
+  "datasets": {
+    "primary": 80,
+    "directional": 40
+  }
+}

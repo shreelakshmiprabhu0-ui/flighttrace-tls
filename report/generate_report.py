@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 import pandas as pd
@@ -14,12 +15,78 @@ from .tables import write_table, markdown_table
 from .plots import make_plots
 
 
+def _tshark_exception_lines(summary_path: Path, failed_records) -> list[str]:
+    """Render endpoint-level supplementary visibility failures from per-run summaries."""
+    lines = []
+    if not isinstance(failed_records, list):
+        return lines
+
+    for record in failed_records:
+        if not isinstance(record, dict) or not record.get("run_id"):
+            continue
+        run_id = str(record["run_id"])
+        detail_path = summary_path.parent / run_id / "analysis_summary.json"
+        try:
+            detail = json.loads(detail_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            lines.append(f"- `{run_id}`: supplementary validation failed; per-run detail file is unavailable.")
+            continue
+
+        expected = detail.get("expected", {}) if isinstance(detail, dict) else {}
+        observed = detail.get("observed", {}) if isinstance(detail, dict) else {}
+        endpoint_validation = detail.get("endpoint_validation", {}) if isinstance(detail, dict) else {}
+        if not isinstance(expected, dict):
+            expected = {}
+        if not isinstance(observed, dict):
+            observed = {}
+        if not isinstance(endpoint_validation, dict):
+            endpoint_validation = {}
+        endpoint_notes = []
+        for endpoint in ("client", "server"):
+            validation = endpoint_validation.get(endpoint, {}) if isinstance(endpoint_validation, dict) else {}
+            if not isinstance(validation, dict) or validation.get("validation_passed") is not False:
+                continue
+            checks = validation.get("checks", {})
+            endpoint_observed = observed.get(endpoint, {})
+            if not isinstance(checks, dict):
+                checks = {}
+            if not isinstance(endpoint_observed, dict):
+                endpoint_observed = {}
+            failures = []
+            if checks.get("tshark_execution_successful") is False:
+                failures.append("TShark execution was unsuccessful")
+            if checks.get("client_hello_count_matches") is False:
+                failures.append(
+                    f"observed {endpoint_observed.get('client_hello_count', 'unknown')} "
+                    f"ClientHello message(s), expected {expected.get('client_hello_count', 'unknown')}"
+                )
+            if checks.get("hrr_matches_expected") is False:
+                failures.append(
+                    f"HRR observation was {endpoint_observed.get('hrr_observed', 'unknown')}, "
+                    f"expected {expected.get('hrr_observed', 'unknown')}"
+                )
+            if checks.get("encrypted_handshake_messages_observed") is False:
+                failures.append("no encrypted handshake messages were reported in this endpoint capture")
+            if checks.get("finished_message_observed") is False:
+                failures.append("Finished was not reported in this endpoint capture")
+            if not failures:
+                failures.append("endpoint validation failed; no specific failed check was recorded")
+            endpoint_notes.append(f"{endpoint} capture: " + "; ".join(failures))
+
+        if endpoint_notes:
+            lines.append(f"- `{run_id}`: " + " ".join(endpoint_notes))
+        else:
+            lines.append(f"- `{run_id}`: supplementary validation failed; endpoint detail did not identify a failed check.")
+    return lines
+
+
 def generate_report(
     run_root=None,
     output_dir="outputs",
     keep_gate_failed=False,
     keep_environment_failed=False,
     experiment_ids=None,
+    overwrite=False,
 ):
     if run_root is None:
         run_root = ["data/final_primary", "data/final_directional"]
@@ -29,8 +96,43 @@ def generate_report(
         if isinstance(run_root, (str, Path))
         else list(run_root)
     )
+    root_paths = [Path(root).resolve() for root in roots]
+    try:
+        reference_parent = Path(
+            os.path.commonpath([str(root.parent) for root in root_paths])
+        )
+    except (ValueError, OSError):
+        reference_parent = None
 
-    out = Path(output_dir)
+    def display_path(path: str | Path) -> str:
+        resolved = Path(path).resolve()
+        if reference_parent is not None:
+            try:
+                return resolved.relative_to(reference_parent.parent).as_posix()
+            except ValueError:
+                pass
+        return Path(path).name
+
+    out = Path(output_dir).resolve()
+    generated_paths = [
+        out / name for name in (
+            "results.csv", "results.json", "run_inventory.csv",
+            "aggregation_warnings.json", "condition_summary.csv",
+            "condition_summary.md", "comparisons.csv", "comparisons.md",
+            "plots",
+        )
+    ]
+    escaped_outputs = [path for path in generated_paths if out not in path.resolve().parents]
+    if escaped_outputs:
+        raise ValueError(
+            "Report output path resolves outside the selected output directory: "
+            + ", ".join(str(path) for path in escaped_outputs)
+        )
+    if out.exists() and any(out.iterdir()) and not overwrite:
+        raise FileExistsError(
+            f"Report output directory is not empty: {out}. Choose a new directory "
+            "or pass overwrite=True."
+        )
     out.mkdir(parents=True, exist_ok=True)
 
     built = build_dataset(
@@ -39,6 +141,7 @@ def generate_report(
         experiment_ids,
         keep_gate_failed,
         keep_environment_failed,
+        overwrite=overwrite,
     )
 
     df = built["dataframe"]
@@ -98,7 +201,7 @@ def generate_report(
         except (OSError, json.JSONDecodeError):
             pass
 
-    root_lines = "\n".join(f"- `{Path(root)}`" for root in roots)
+    root_lines = "\n".join(f"- `{display_path(root)}`" for root in roots)
     if tshark_summary is None:
         if len(existing_summaries) > 1:
             tshark_section = "Multiple TShark batch summaries were found for the supplied roots; no single summary was selected. TShark coverage is not asserted."
@@ -136,8 +239,14 @@ def generate_report(
             "- Summary count consistency: MISMATCH — " + "; ".join(count_checks)
             if count_checks else "- Summary count consistency: declared counts match record-list lengths"
         )
+        exception_lines = _tshark_exception_lines(candidate, failed_records)
+        exception_section = (
+            "\n\nEndpoint-level supplementary visibility/validation exceptions:\n\n"
+            + "\n".join(exception_lines)
+            if exception_lines else ""
+        )
         tshark_section = (
-            f"TShark batch summary: `{tshark_summary_path}`\n\n"
+            f"TShark batch summary: `{display_path(tshark_summary_path)}`\n\n"
             f"- Discovered: `{tshark_summary.get('discovered_runs', 'not reported')}`\n"
             f"- Accepted: `{tshark_summary.get('accepted_runs', 'not reported')}`\n"
             f"- Successfully analyzed: `{tshark_summary.get('successfully_analyzed_runs', 'not reported')}`\n"
@@ -147,7 +256,7 @@ def generate_report(
             f"- Accepted run IDs absent from supplied inventory: `{len(unknown_ids)}`\n"
             f"- Analyzed run IDs represented in summary: `{len(analyzed_ids)}`\n"
             f"- Failed run IDs represented in summary: `{len(failed_ids)}`\n"
-            f"{consistency_line}"
+            f"{consistency_line}{exception_section}"
         )
 
     report = f"""# FlightTrace TLS Experiment Results
@@ -247,6 +356,11 @@ def main():
     parser.add_argument("--keep-gate-failed", action="store_true")
     parser.add_argument("--keep-environment-failed", action="store_true")
     parser.add_argument("--experiment-id", action="append")
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Allow replacement of files already present in the output directory.",
+    )
 
     args = parser.parse_args()
 
@@ -261,6 +375,7 @@ def main():
         args.keep_gate_failed,
         args.keep_environment_failed,
         args.experiment_id,
+        args.overwrite,
     )
 
     print(f"Report: {result['report']}")

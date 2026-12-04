@@ -1,40 +1,64 @@
-# experiment/ (Person 1)
 
-Experiment configuration, matrix generation, per-run virtual network, packet capture, orchestration.
+# Experiment Infrastructure
 
-## Run it
+The `experiment/` package implements the FlightTrace TLS experiment infrastructure, including configuration loading, experiment matrix generation, network namespace setup, network impairment, packet capture, run orchestration, and evidence collection.
 
-```bash
-python -m pytest -q                                   # no root needed
-python scripts/check_environment.py                   # Linux + root: checks ip/tc/tcpdump/netem
-python scripts/run_matrix.py --matrix configs/primary_matrix.yaml --dry-run --limit 2
-sudo python scripts/run_one.py --key-exchange X25519 --mode direct --loss 0
-sudo python scripts/run_matrix.py --matrix configs/primary_matrix.yaml --repeats 5
-```
+## Experiment Topology
 
-## Topology (fresh namespaces per run)
+Each run uses fresh network namespaces:
 
-client ns (`c0`) <-> router ns (netem on both egress interfaces) <-> server ns (`s0`).
-tcpdump runs on `c0` and `s0`, so a dropped packet appears in the sender's PCAP and is missing in the
-receiver's PCAP. `loss_rate_percent` is applied independently per direction for `both`.
-RTT is split: `rtt_ms/2` delay on each router egress.
+Client namespace <-> Router namespace <-> Server namespace
 
-## Contract additions for Person 2 (propose in docs/INTERFACES.md)
+Network impairment is applied using `tc netem` on the router interfaces. Packet captures are collected at both endpoints.
 
-`execute_handshake(run_config, output_dir)` receives `run_config["network"]`:
+The primary matrix applies configured loss independently in both directions. The directional matrix applies loss in only the selected direction.
 
-```json
-{"mode": "netns", "client_ns": "...", "server_ns": "...", "client_ip": "10.200.1.1",
- "server_ip": "10.200.2.1", "server_port": 4433}
-```
-Launch client/server with `ip netns exec <ns> ...`, bind the server to `server_ip:server_port`, and write
-`client.log`, `server.log`, `tls.keys` into `output_dir` (fixed names). `mode: "none"` means run on localhost.
-Also available: `run_config["handshake_timeout_s"]`. Return the dict from the plan; `handshake_completed`
-and `validation_passed` are required.
+## Configuration
 
-## Manifest status
+Experiment configurations are stored in `configs/`:
 
-`completed` (executed; TLS outcome, including a failed handshake, is in `tls_validation`), `error`
-(infrastructure/adapter/capture problem, not usable data), `interrupted`, `running` (crash leftover).
+- `experiment.yaml` — shared execution settings
+- `primary_matrix.yaml` — primary experiment matrix
+- `directional_loss.yaml` — directional experiment matrix
 
-Leftover namespaces after a hard crash: `sudo python scripts/check_environment.py --cleanup`.
+The final campaign consists of:
+
+- 16 primary conditions with five repetitions each (80 runs).
+- 8 directional conditions with five repetitions each (40 runs).
+
+Individual run manifests are the authoritative source for the actual configuration and environment recorded for each run.
+
+## Environment Requirements
+
+The experiment infrastructure requires Linux, Python, OpenSSL 3.x, network namespace support, `iproute2`, `tc` with `netem`, and `tcpdump`.
+
+TShark is used for supplementary TLS dissection.
+
+Real network namespace experiments require appropriate privileges and capabilities.
+
+## Running Checks
+
+Run the automated tests with `python -m pytest -q`.
+
+Check the experiment environment with `python scripts/check_environment.py`. Real network namespace experiments require appropriate privileges.
+
+Preview a matrix without executing experiments with `python scripts/run_matrix.py --matrix configs/primary_matrix.yaml --dry-run --limit 2`.
+
+## Evidence and Output Safety
+
+Every run produces a separate evidence directory containing its run configuration, manifest, TLS validation information, logs, and packet captures.
+
+Raw evidence must not be overwritten. Use separate output roots for new experiment campaigns and derived analysis.
+
+Raw packet captures, TLS key logs, private keys, and other sensitive evidence must not be published without an explicit security and privacy review.
+
+The final research dataset is already collected. The repository's published results are available under `outputs/final/`. Do not rerun the final campaign merely to regenerate the published report.
+
+## Run Status
+
+- `completed` — the run executed; its TLS outcome is recorded separately.
+- `error` — an infrastructure, adapter, or capture problem occurred.
+- `interrupted` — execution was interrupted.
+- `running` — a run was left incomplete, for example after a crash.
+
+A completed run does not by itself mean that TLS validation passed.

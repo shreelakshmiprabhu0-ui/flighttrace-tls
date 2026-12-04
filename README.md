@@ -62,8 +62,25 @@ python scripts/analyze_tls_batch.py --help
 python -m report.generate_report \
   --run-root data/final_primary \
   --run-root data/final_directional \
-  --output-dir outputs/final_results
+  --output-dir outputs/reproduced_results
 ```
+
+The TCP batch analyzer writes derived `packet_analysis.json` files under
+`data/tcp_analysis_batch/<dataset>/<run_id>/`; it does not overwrite the
+per-run evidence directories. TLS dissection outputs are written under
+`data/tls_analysis/`. The TLS batch analyzer accepts `--output-root` so a refreshed
+TShark analysis can be written to a separate derived-output tree without touching
+run directories. Batch output roots that overlap source evidence roots are rejected.
+
+The historical duplicate-ACK and retransmission utilities accept `--input-root`,
+`--output`, and `--overwrite`; importing these scripts has no filesystem side
+effects.
+
+All batch/report commands refuse to replace existing outputs by default. Use a
+new output root/directory for a fresh generation, or pass `--overwrite` only
+when replacing those derived outputs is intentional. The single-run TCP
+analyzer similarly refuses an existing output unless `--force` is supplied;
+raw manifest, capture, log and key-log filenames are protected.
 
 Review `run_inventory.csv` and `aggregation_warnings.json` before interpreting
 any generated report. Candidate run directories with missing or invalid evidence

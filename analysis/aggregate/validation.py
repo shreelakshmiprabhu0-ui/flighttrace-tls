@@ -85,29 +85,42 @@ def _mapping_partition_errors(observations, mapped, unmapped) -> list[str]:
     return errors
 
 
-def validate_run(run_dir: str | Path, manifest: dict, analysis: dict) -> list[str]:
+def _load_schema(filename: str, errors: list[str]) -> dict | None:
+    schema_path = Path(__file__).resolve().parents[1] / "schemas" / filename
+    try:
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        Draft202012Validator.check_schema(schema)
+        return schema
+    except (OSError, json.JSONDecodeError, SchemaError) as exc:
+        errors.append(f"schema_unavailable_or_invalid:{filename}:{exc}")
+        return None
+
+
+def validate_manifest(run_dir: str | Path, manifest: dict) -> list[str]:
+    """Validate the manifest independently, including when packet analysis is absent."""
     folder = Path(run_dir)
     errors: list[str] = []
-    schema_dir = Path(__file__).resolve().parents[1] / "schemas"
+    schema = _load_schema("run_manifest.schema.json", errors)
+    if schema is not None:
+        errors.extend(_schema_errors(manifest, schema, "run_manifest.schema.json"))
+    if not isinstance(manifest, dict):
+        return errors + ["manifest_not_object"]
+    if manifest.get("run_id") != folder.name:
+        errors.append("run_id_does_not_match_folder")
+    return errors
 
-    for value, filename in (
-        (manifest, "run_manifest.schema.json"),
-        (analysis, "packet_analysis.schema.json"),
-    ):
-        schema_path = schema_dir / filename
-        try:
-            schema = json.loads(schema_path.read_text(encoding="utf-8"))
-            Draft202012Validator.check_schema(schema)
-        except (OSError, json.JSONDecodeError, SchemaError) as exc:
-            errors.append(f"schema_unavailable_or_invalid:{filename}:{exc}")
-            continue
-        errors.extend(_schema_errors(value, schema, filename))
+
+def validate_run(run_dir: str | Path, manifest: dict, analysis: dict) -> list[str]:
+    folder = Path(run_dir)
+    errors = validate_manifest(folder, manifest)
+
+    schema = _load_schema("packet_analysis.schema.json", errors)
+    if schema is not None:
+        errors.extend(_schema_errors(analysis, schema, "packet_analysis.schema.json"))
 
     if not isinstance(manifest, dict) or not isinstance(analysis, dict):
         return errors + ["manifest_or_analysis_not_object"]
 
-    if manifest.get("run_id") != folder.name:
-        errors.append("run_id_does_not_match_folder")
     if analysis.get("run_id") != manifest.get("run_id"):
         errors.append("manifest_analysis_run_id_mismatch")
 

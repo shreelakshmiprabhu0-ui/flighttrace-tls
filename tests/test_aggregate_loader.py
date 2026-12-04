@@ -102,3 +102,56 @@ def test_environment_gate_failure_is_excluded(tmp_path, monkeypatch):
     assert result["inventory"][0]["disposition"] == (
         "excluded_environment_gate"
     )
+
+
+def test_environment_gate_reason_survives_missing_analysis(tmp_path, monkeypatch):
+    primary = tmp_path / "final_directional"
+    primary.mkdir()
+    folder = primary / "excluded_for_environment"
+    folder.mkdir()
+    manifest = {
+        "run_id": folder.name,
+        "status": "completed",
+        "config": {"experiment_id": "final-test"},
+        "environment_quality": {
+            "passed": False,
+            "netem_applied_after_quality_check": True,
+        },
+        "tls_validation": {"validation_passed": True},
+        "errors": [],
+    }
+    (folder / "run_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    result = build_dataset(primary, tmp_path / "new_output")
+    item = result["inventory"][0]
+    assert item["disposition"] == "excluded_environment_gate"
+    assert "environment_gate_failed" in item["reasons"]
+    assert "missing_packet_analysis.json" in item["reasons"]
+
+
+def test_completed_manifest_with_errors_is_never_included(tmp_path, monkeypatch):
+    primary = tmp_path / "final_primary"
+    primary.mkdir()
+    create_run(primary, "fatal_error_run")
+    folder = primary / "fatal_error_run"
+    manifest = json.loads((folder / "run_manifest.json").read_text(encoding="utf-8"))
+    manifest["errors"] = ["capture stop failed (client): tcpdump exited with status 1"]
+    (folder / "run_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setattr(validation, "validate_run", lambda *args: [])
+
+    result = build_dataset(primary, tmp_path / "new_output")
+    assert result["dataframe"].empty
+    assert result["inventory"][0]["disposition"] == "excluded_manifest_errors"
+    assert "manifest_error:capture stop failed" in result["inventory"][0]["reasons"]
+
+
+def test_aggregation_refuses_to_overwrite_existing_outputs(tmp_path):
+    primary = tmp_path / "final_primary"
+    primary.mkdir()
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "results.csv").write_text("preserve me", encoding="utf-8")
+    import pytest
+    with pytest.raises(FileExistsError):
+        build_dataset(primary, out)
+    assert (out / "results.csv").read_text(encoding="utf-8") == "preserve me"

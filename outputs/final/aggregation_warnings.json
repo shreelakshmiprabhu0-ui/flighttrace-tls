@@ -1,0 +1,11 @@
+[
+  {
+    "dataset": "directional",
+    "run_id": "final-directional__C3_X25519MLKEM768_direct_loss3_client_to_server__r0005",
+    "warning": "excluded_environment_gate",
+    "details": [
+      "environment_gate_failed",
+      "missing_packet_analysis.json"
+    ]
+  }
+]

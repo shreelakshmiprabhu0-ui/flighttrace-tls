@@ -410,3 +410,81 @@ def test_mapping_partition_handles_malformed_unhashable_identity():
     malformed = {"flow_id": [], "direction": "client_to_server", "packet_number": 1}
     errors = _mapping_partition_errors([malformed], [], [])
     assert "tcp_observation_missing_or_invalid_identity" in errors
+
+
+def test_report_reconstructs_endpoint_visibility_exceptions_from_run_summaries(tmp_path, monkeypatch):
+    import pandas as pd
+    import report.generate_report as report_module
+
+    run_root = tmp_path / "data" / "final_primary"
+    run_root.mkdir(parents=True)
+    tls_root = tmp_path / "data" / "tls_analysis"
+    run_id = "example_visibility_failure"
+    detail_dir = tls_root / run_id
+    detail_dir.mkdir(parents=True)
+    summary = {
+        "discovered_runs": 1,
+        "accepted_runs": 1,
+        "excluded_runs": 0,
+        "successfully_analyzed_runs": 0,
+        "analysis_failed_runs": 1,
+        "accepted": [{"run_id": run_id}],
+        "excluded": [],
+        "analyzed": [],
+        "failed": [{"run_id": run_id, "reason": "TLS capture analysis validation failed"}],
+    }
+    (tls_root / "batch_summary.json").write_text(json.dumps(summary), encoding="utf-8")
+    detail = {
+        "expected": {"hrr_observed": True, "client_hello_count": 2},
+        "observed": {
+            "client": {"hrr_observed": True, "client_hello_count": 2},
+            "server": {"hrr_observed": True, "client_hello_count": 1},
+        },
+        "endpoint_validation": {
+            "client": {"validation_passed": True, "checks": {}},
+            "server": {"validation_passed": False, "checks": {"client_hello_count_matches": False}},
+        },
+    }
+    (detail_dir / "analysis_summary.json").write_text(json.dumps(detail), encoding="utf-8")
+    frame = pd.DataFrame([{"run_id": run_id, "dataset": "primary", "handshake_success": True, "handshake_duration_ms": None}])
+    monkeypatch.setattr(report_module, "build_dataset", lambda *a, **k: {
+        "dataframe": frame,
+        "inventory": [{"run_id": run_id, "disposition": "included", "overrides": ""}],
+        "warnings": [],
+        "output_dir": tmp_path / "new_report",
+    })
+    monkeypatch.setattr(report_module, "summarise_by_condition", lambda df: pd.DataFrame())
+    monkeypatch.setattr(report_module, "compare_groups", lambda df: pd.DataFrame())
+    monkeypatch.setattr(report_module, "make_plots", lambda *a, **k: [])
+    result = report_module.generate_report([run_root], tmp_path / "new_report")
+    text = result["report"].read_text(encoding="utf-8")
+    assert f"`{run_id}`" in text
+    assert "server capture: observed 1 ClientHello message(s), expected 2" in text
+
+
+def test_source_provenance_includes_untracked_files_in_git_dirty(monkeypatch):
+    from experiment import runner
+    from experiment.process import CommandResult
+
+    seen = []
+
+    def fake_git(args):
+        seen.append(args)
+        if args[:1] == ["status"]:
+            return "?? experiment/new_untracked.py"
+        if args[:2] == ["rev-parse", "HEAD"]:
+            return "abc123"
+        return None
+
+    class ExecutorStub:
+        def run(self, cmd, check=False, timeout=10):
+            return CommandResult(list(cmd), 0, "tool version 1.0\n", "")
+
+    monkeypatch.setattr(runner, "_git", fake_git)
+    monkeypatch.setattr(runner, "_source_tree_fingerprint", lambda *args: {"sha256": "a" * 64, "file_count": 11})
+    monkeypatch.setattr(runner.shutil, "which", lambda name: "/usr/bin/tool")
+    result = runner.collect_environment(ExecutorStub(), "openssl")
+    assert result["git_dirty"] is True
+    assert result["source_tree_sha256"] == "a" * 64
+    assert result["source_tree_file_count"] == 11
+    assert ["status", "--porcelain", "--untracked-files=all"] in seen
