@@ -19,7 +19,10 @@ RUN_ROOTS = {
 
 
 def load_json(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError(f"expected a JSON object in {path}")
+    return value
 
 
 def check_run(run_dir: Path) -> tuple[bool, list[str], dict[str, Any] | None]:
@@ -35,9 +38,17 @@ def check_run(run_dir: Path) -> tuple[bool, list[str], dict[str, Any] | None]:
     reasons = []
     quality = manifest.get("environment_quality") or {}
     tls = manifest.get("tls_validation") or {}
+    if not isinstance(quality, dict):
+        quality = {}
+        reasons.append("environment_quality_invalid")
+    if not isinstance(tls, dict):
+        tls = {}
+        reasons.append("tls_validation_invalid")
 
     if manifest.get("status") != "completed":
         reasons.append("run_not_completed")
+    if manifest.get("errors"):
+        reasons.append("manifest_errors_present")
 
     if quality.get("passed") is not True:
         reasons.append("environment_quality_failed")
@@ -79,9 +90,23 @@ def discover_runs() -> list[tuple[str, Path]]:
     return discovered
 
 
-def run_batch(output_root: Path, dry_run: bool = False) -> dict[str, Any]:
-    discovered = discover_runs()
+def _paths_overlap(left: Path, right: Path) -> bool:
+    a, b = left.resolve(), right.resolve()
+    return a == b or a in b.parents or b in a.parents
 
+
+def run_batch(
+    output_root: Path,
+    dry_run: bool = False,
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    output_root = Path(output_root).resolve()
+    for source_root in RUN_ROOTS.values():
+        if _paths_overlap(output_root, source_root):
+            raise ValueError(
+                f"TLS output root must not overlap source evidence root: {output_root} vs {source_root.resolve()}"
+            )
+    discovered = discover_runs()
     accepted = []
     excluded = []
     analyzed = []
@@ -90,55 +115,66 @@ def run_batch(output_root: Path, dry_run: bool = False) -> dict[str, Any]:
     for dataset, run_dir in discovered:
         try:
             is_accepted, reasons, manifest = check_run(run_dir)
-        except (OSError, json.JSONDecodeError) as exc:
-            is_accepted = False
-            reasons = [f"manifest_read_error: {exc}"]
-            manifest = None
+        except (OSError, json.JSONDecodeError, ValueError, AttributeError) as exc:
+            is_accepted, reasons, manifest = False, [f"manifest_read_error: {exc}"], None
 
-        run_id = (
-            manifest.get("run_id", run_dir.name)
-            if manifest else run_dir.name
-        )
+        run_id = manifest.get("run_id", run_dir.name) if manifest else run_dir.name
+        record = {"dataset": dataset, "run_id": run_id, "run_dir": str(run_dir)}
+        if is_accepted:
+            accepted.append(record)
+        else:
+            excluded.append({**record, "reasons": reasons})
 
-        record = {
-            "dataset": dataset,
-            "run_id": run_id,
-            "run_dir": str(run_dir),
-        }
+    # Check every collision before invoking TShark, so a later collision cannot
+    # leave a partially refreshed output tree.
+    if not dry_run:
+        target_paths = [
+            output_root / "batch_summary.json",
+            output_root / "batch_inventory.csv",
+        ]
+        for record in accepted:
+            run_output = output_root / record["run_id"]
+            target_paths.extend(
+                run_output / filename
+                for filename in ("client_tls.json", "server_tls.json", "analysis_summary.json")
+            )
+        escaped_targets = [
+            path for path in target_paths
+            if output_root not in path.resolve().parents
+        ]
+        if escaped_targets:
+            raise ValueError(
+                "TLS analysis output path escapes the selected output root: "
+                + ", ".join(str(path) for path in escaped_targets)
+            )
+        collisions = [path for path in target_paths if path.exists()]
+        if collisions and not overwrite:
+            raise FileExistsError(
+                "TLS batch output already exists; choose a new --output-root or pass --overwrite: "
+                + ", ".join(str(path) for path in collisions)
+            )
 
-        if not is_accepted:
-            excluded.append({
-                **record,
-                "reasons": reasons,
-            })
-            continue
-
-        accepted.append(record)
-
-        if dry_run:
-            continue
-
-        try:
-            summary = analyze_run(run_dir, output_root)
-
-            analyzed_record = {
-                **record,
-                "validation_passed": summary["validation_passed"],
-            }
-
-            if summary["validation_passed"]:
-                analyzed.append(analyzed_record)
-            else:
+        for record in accepted:
+            try:
+                summary = analyze_run(
+                    Path(record["run_dir"]), output_root, overwrite=overwrite
+                )
+                analyzed_record = {
+                    **record,
+                    "validation_passed": summary["validation_passed"],
+                }
+                if summary["validation_passed"]:
+                    analyzed.append(analyzed_record)
+                else:
+                    failed.append({
+                        **analyzed_record,
+                        "reason": "TLS capture analysis validation failed",
+                    })
+            except Exception as exc:
                 failed.append({
-                    **analyzed_record,
-                    "reason": "TLS capture analysis validation failed",
+                    **record,
+                    "reason": f"{type(exc).__name__}: {exc}",
                 })
-
-        except Exception as exc:
-            failed.append({
-                **record,
-                "reason": f"{type(exc).__name__}: {exc}",
-            })
 
     summary = {
         "dry_run": dry_run,
@@ -148,12 +184,8 @@ def run_batch(output_root: Path, dry_run: bool = False) -> dict[str, Any]:
         "successfully_analyzed_runs": len(analyzed),
         "analysis_failed_runs": len(failed),
         "datasets": {
-            "primary": sum(
-                item["dataset"] == "primary" for item in accepted
-            ),
-            "directional": sum(
-                item["dataset"] == "directional" for item in accepted
-            ),
+            "primary": sum(item["dataset"] == "primary" for item in accepted),
+            "directional": sum(item["dataset"] == "directional" for item in accepted),
         },
         "accepted": accepted,
         "excluded": excluded,
@@ -163,37 +195,27 @@ def run_batch(output_root: Path, dry_run: bool = False) -> dict[str, Any]:
 
     if not dry_run:
         output_root.mkdir(parents=True, exist_ok=True)
-
         summary_path = output_root / "batch_summary.json"
-        summary_path.write_text(
-            json.dumps(summary, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        temp_summary = summary_path.with_suffix(summary_path.suffix + ".tmp")
+        temp_summary.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        temp_summary.replace(summary_path)
 
         inventory_path = output_root / "batch_inventory.csv"
-
         rows = []
         for status, records in (
-            ("accepted", accepted),
-            ("excluded", excluded),
-            ("analyzed", analyzed),
-            ("failed", failed),
+            ("accepted", accepted), ("excluded", excluded),
+            ("analyzed", analyzed), ("failed", failed),
         ):
             for item in records:
                 rows.append({
                     "dataset": item["dataset"],
                     "run_id": item["run_id"],
                     "status": status,
-                    "reason": "; ".join(item.get("reasons", []))
-                    or item.get("reason", ""),
+                    "reason": "; ".join(item.get("reasons", [])) or item.get("reason", ""),
                 })
-
-        with inventory_path.open(
-            "w", newline="", encoding="utf-8"
-        ) as handle:
+        with inventory_path.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(
-                handle,
-                fieldnames=["dataset", "run_id", "status", "reason"],
+                handle, fieldnames=["dataset", "run_id", "status", "reason"]
             )
             writer.writeheader()
             writer.writerows(rows)
@@ -214,12 +236,18 @@ def main() -> None:
         action="store_true",
         help="Check acceptance criteria without running TShark.",
     )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Replace generated TLS-analysis files at the selected output root.",
+    )
 
     args = parser.parse_args()
 
     summary = run_batch(
         Path(args.output_root),
         dry_run=args.dry_run,
+        overwrite=args.overwrite,
     )
 
     print(json.dumps({

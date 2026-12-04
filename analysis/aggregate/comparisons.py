@@ -96,11 +96,22 @@ def compare_groups(df: pd.DataFrame) -> pd.DataFrame:
             a = sub[sub[factor] == left]
             b = sub[sub[factor] == right]
 
+            # Convert NumPy scalars to native Python values for clean display.
+            if isinstance(stratum, tuple):
+                display_stratum = tuple(
+                    value.item() if isinstance(value, np.generic) else value
+                    for value in stratum
+                )
+            elif isinstance(stratum, np.generic):
+                display_stratum = stratum.item()
+            else:
+                display_stratum = stratum
+
             base = {
                 "comparison": factor,
                 "group_a": left,
                 "group_b": right,
-                "stratum": str(stratum),
+                "stratum": str(display_stratum),
             }
 
             if "dataset" in sub.columns and not sub.empty:

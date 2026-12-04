@@ -1,5 +1,11 @@
 # Person 2 – TLS 1.3 Setup and Handshake Validation
 
+> **Environment note:** The environment table below records the earlier TLS-module
+> development setup. It is not a claim about the environment used for the final
+> FlightTrace campaign. For final research results, use the OpenSSL/provider and
+> Python version fields recorded in each run's `run_manifest.json`.
+
+
 ## 1. Overview
 
 This module implements the Person 2 workstream of the TLS Flight-Level TCP Loss-Recovery project.

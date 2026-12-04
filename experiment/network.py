@@ -331,30 +331,39 @@ class NetworkEnvironment:
         return snap
 
     def offload_report(self) -> Dict[str, str]:
+        """Read offload state back from every interface in the four-link topology."""
         t = self.topo
-        rep = {}
-
-        for label, ns, ifname in (
+        rep: Dict[str, str] = {}
+        interfaces = (
             ("client", t.ns_client, t.if_client),
+            ("router_to_client", t.ns_router, t.if_router_c),
+            ("router_to_server", t.ns_router, t.if_router_s),
             ("server", t.ns_server, t.if_server),
-        ):
+        )
+        supported = {
+            "tcp-segmentation-offload",
+            "generic-segmentation-offload",
+            "generic-receive-offload",
+            "large-receive-offload",
+        }
+
+        for label, ns, ifname in interfaces:
             res = self.ex.run(
                 netns_exec(ns, ["ethtool", "-k", ifname]),
                 check=False,
             )
+            if res.returncode != 0:
+                detail = res.stderr.strip() or res.stdout.strip() or "no diagnostic output"
+                rep[label] = f"interface={ifname}; readback_unavailable rc={res.returncode}: {detail}"
+                continue
 
             keep = [
                 ln.strip()
                 for ln in res.stdout.splitlines()
-                if ln.split(":")[0].strip() in (
-                    "tcp-segmentation-offload",
-                    "generic-segmentation-offload",
-                    "generic-receive-offload",
-                    "large-receive-offload",
-                )
+                if ln.split(":")[0].strip() in supported
             ]
-
-            rep[label] = "; ".join(keep)
+            state = "; ".join(keep) if keep else "no supported offload fields returned"
+            rep[label] = f"interface={ifname}; {state}"
 
         return rep
 

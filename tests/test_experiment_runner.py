@@ -6,7 +6,7 @@ import pytest
 from experiment.network import NetworkEnvironment, Topology
 from experiment.runner import RunDirectoryExists, execute_run, run_many
 from tests.conftest import FakeExecutor
-
+from experiment.capture import PacketCapture
 
 def manifest_of(root, run_id):
     return json.loads((root / run_id / "run_manifest.json").read_text())
@@ -193,3 +193,84 @@ def test_kernel_drops_make_capture_incomplete(tmp_path, settings_netns, run_conf
     log = "5 packets captured\n5 packets received by filter\n2 packets dropped by kernel\n"
     m = execute_run(run_config, settings_netns, tmp_path, executor=FakeExecutor(tcpdump_log=log))
     assert m["status"] == "error" and any("dropped by kernel" in e for e in m["errors"])
+
+
+def test_missing_tcpdump_summary_is_not_accepted_as_complete(tmp_path, settings_netns, run_config):
+    m = execute_run(
+        run_config, settings_netns, tmp_path,
+        executor=FakeExecutor(tcpdump_log=None),
+    )
+    assert m["status"] == "error"
+    assert m["capture_status"] == "incomplete"
+    assert any("summary missing or incomplete" in error for error in m["errors"])
+
+
+def test_header_only_pcap_is_not_accepted_as_complete(tmp_path, settings_netns, run_config):
+    m = execute_run(
+        run_config, settings_netns, tmp_path,
+        executor=FakeExecutor(pcap_with_record=False),
+    )
+    assert m["status"] == "error"
+    assert m["capture_status"] == "incomplete"
+    assert any("valid packet record" in error for error in m["errors"])
+
+
+def test_capture_shutdown_nonzero_exit_is_fatal(tmp_path, settings_netns, run_config):
+    m = execute_run(
+        run_config, settings_netns, tmp_path,
+        executor=FakeExecutor(stop_returncode=2),
+    )
+    assert m["status"] == "error"
+    assert m["capture_status"] == "incomplete"
+    assert m["network_evidence"]["capture_stop_errors"]
+    assert any("capture stop failed" in error for error in m["errors"])
+
+def test_capture_shutdown_still_stops_process_if_sleep_is_interrupted(
+    tmp_path, monkeypatch
+):
+    executor = FakeExecutor()
+    capture = PacketCapture(
+        executor=executor,
+        label="client",
+        netns="client",
+        interface="veth0",
+        pcap_path=tmp_path / "client.pcap",
+        port=443,
+    )
+
+    capture.start()
+
+    proc = capture._proc
+    assert proc is not None
+
+    stop_called = []
+    original_stop = proc.stop
+
+    def tracked_stop(*args, **kwargs):
+        stop_called.append(True)
+        return original_stop(*args, **kwargs)
+
+    def interrupted_sleep(_):
+        raise KeyboardInterrupt("simulated interruption")
+
+    monkeypatch.setattr(proc, "stop", tracked_stop)
+    monkeypatch.setattr("experiment.capture.time.sleep", interrupted_sleep)
+
+    with pytest.raises(KeyboardInterrupt, match="simulated interruption"):
+        capture.stop()
+
+    assert stop_called == [True]
+    assert capture._proc is None
+    assert capture.stats == {
+        "captured": 1,
+        "received_by_filter": 1,
+        "dropped_by_kernel": 0,
+    }
+    assert "KeyboardInterrupt" in capture.stop_error
+
+def test_offload_readback_covers_all_four_interfaces(run_config):
+    ex, env = _env(run_config)
+    report = env.offload_report()
+    assert set(report) == {"client", "router_to_client", "router_to_server", "server"}
+    ethtool_reads = [cmd for cmd in ex.history if len(cmd) >= 3 and cmd[-2:] == ["-k", cmd[-1]]]
+    assert len(ethtool_reads) == 4

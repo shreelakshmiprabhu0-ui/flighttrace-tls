@@ -30,17 +30,26 @@ python -m pip install -r requirements.txt
 python scripts/analyze_run.py data/raw/<RUN_ID>
 ```
 
-Output is written to:
+By default, output is written to:
 
 ```text
 data/raw/<RUN_ID>/packet_analysis.json
 ```
 
-Or specify another path:
+The command refuses to replace an existing output. For a separate derived-output
+location, use:
 
 ```bash
-python scripts/analyze_run.py data/raw/<RUN_ID> --output outputs/packet_analysis.json
+python scripts/analyze_run.py data/raw/<RUN_ID> \
+  --output outputs/packet_analysis/<RUN_ID>.json
 ```
+
+Use `--force` only when deliberately replacing an existing analysis output.
+The manifest, PCAPs, endpoint logs and TLS key logs cannot be selected as output
+filenames. The TCP batch command uses `data/tcp_analysis_batch/` by default and
+keeps its outputs separate from the experiment run directories. The TLS batch
+command also accepts `--output-root`; its outputs must remain outside the source
+run roots. Batch analyzers reject output roots that overlap source evidence.
 
 ## Python API
 

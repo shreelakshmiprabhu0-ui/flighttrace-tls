@@ -33,3 +33,17 @@
 - Direction check (dir-v2, 3% loss, netem counters): client_to_server 48 runs -> c2s drops=25, s2c drops=0;
   server_to_client 48 runs -> c2s drops=0, s2c drops=21. Loss is applied only in the intended direction.
   PCAP-based confirmation of direction is still with Person 3 (capture-point deduplication).
+
+## Status note (December 2026)
+
+This file's November environment and pilot notes are historical records, not the
+final campaign report. The final campaign status and analysis limitations are
+summarized in the root README and the December update in `experiment/WORKLOG.md`.
+Use each final run's manifest and the final batch inventories as the authoritative
+source for per-run environment, status, and evidence. Do not use pilot datasets
+as final research results.
+
+
+## Post-approval repository hardening (2026-12-04)
+
+Applied a read-only-evidence hardening pass to the repository working tree, with the original repository backed up separately. No experiment campaign, network namespace run, or TShark batch analysis was run. Changes include fail-closed PCAP/tcpdump shutdown validation; fatal-run status propagation; all-four-interface offload readback; untracked-file-aware Git cleanliness and source-tree fingerprint provenance; independent aggregation exclusion reasons and rejection of completed manifests containing runner errors; no-overwrite protections, source/output path separation, and import-safe entry points for analysis/report scripts; dynamic reporting of endpoint-level TShark exceptions; and the missing `jsonschema` report dependency. Added mocked/static regression coverage. Validation: `python -m compileall -q experiment tls analysis scripts report tests` passed; `python -m pytest -q -k 'not real_openssl_handshake_on_loopback'` passed 102 tests (2 local OpenSSL loopback integration tests deselected). Regenerated the final aggregation/report from the retained evidence only: 120 included runs, one environment-gate exclusion, and 24 conditions. No experiment or packet-dissection batch was rerun. Original uploaded archives and evidence files remain untouched.

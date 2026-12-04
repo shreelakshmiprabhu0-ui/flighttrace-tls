@@ -56,7 +56,7 @@ class ManagedProcess:
         if self._p is None:
             return 0
         if self._p.poll() is None:
-               for sig in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGKILL", signal.SIGTERM)):
+            for sig in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGKILL", signal.SIGTERM)):
                 try:
                     self._p.send_signal(sig)
                 except ProcessLookupError:

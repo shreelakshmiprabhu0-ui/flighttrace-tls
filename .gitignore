@@ -33,8 +33,28 @@ data/*
 !data/processed/.gitkeep
 
 # Generated outputs
-outputs/
+outputs/*
 
 # Archives and temporary files
 *.zip
 *.bak
+
+# Allow documentation, but keep experimental data ignored
+!data/README.md
+
+# Publish only the curated final results package
+outputs/*
+!outputs/README.md
+!outputs/final/
+outputs/final/*
+!outputs/final/*.csv
+!outputs/final/*.json
+!outputs/final/*.md
+!outputs/final/plots/
+outputs/final/plots/*
+!outputs/final/plots/*.png
+!outputs/final/plots/*.txt
+!outputs/final/supplementary/
+outputs/final/supplementary/*
+!outputs/final/supplementary/*.csv
+!outputs/final/supplementary/*.json

@@ -46,14 +46,91 @@
         "duplicate_ack_count",
         "observations",
         "duplicate_ack_observations"
-      ]
+      ],
+      "properties": {
+        "connection_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "retransmission_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "retransmitted_bytes_observed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duplicate_ack_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "observations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "packet_number",
+              "flow_id",
+              "direction",
+              "overlap_ranges"
+            ],
+            "properties": {
+              "packet_number": {
+                "type": "integer"
+              },
+              "flow_id": {
+                "type": "integer"
+              },
+              "direction": {
+                "enum": [
+                  "client_to_server",
+                  "server_to_client"
+                ]
+              },
+              "overlap_ranges": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "integer"
+                    }
+                  ],
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              }
+            }
+          }
+        },
+        "duplicate_ack_observations": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
     },
     "tls": {
       "type": "object",
       "required": [
         "hrr_observed_in_plaintext_capture",
         "messages"
-      ]
+      ],
+      "properties": {
+        "hrr_observed_in_plaintext_capture": {
+          "type": "boolean"
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
     },
     "mapping": {
       "type": "object",
@@ -61,10 +138,96 @@
         "method",
         "mapped_retransmissions",
         "unmapped_retransmissions"
-      ]
+      ],
+      "properties": {
+        "method": {
+          "type": "string"
+        },
+        "mapped_retransmissions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "flow_id",
+              "direction",
+              "retransmission_packet_number",
+              "mappings"
+            ],
+            "properties": {
+              "flow_id": {
+                "type": "integer"
+              },
+              "direction": {
+                "enum": [
+                  "client_to_server",
+                  "server_to_client"
+                ]
+              },
+              "retransmission_packet_number": {
+                "type": "integer"
+              },
+              "mappings": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "unmapped_retransmissions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "flow_id",
+              "direction",
+              "retransmission_packet_number",
+              "mapping_status",
+              "reason"
+            ],
+            "properties": {
+              "flow_id": {
+                "type": "integer"
+              },
+              "direction": {
+                "enum": [
+                  "client_to_server",
+                  "server_to_client"
+                ]
+              },
+              "retransmission_packet_number": {
+                "type": "integer"
+              },
+              "mapping_status": {
+                "const": "unmapped"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
     },
     "flows": {
-      "type": "array"
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "flow_id",
+          "directions"
+        ],
+        "properties": {
+          "flow_id": {
+            "type": "integer"
+          },
+          "directions": {
+            "type": "object"
+          }
+        }
+      }
     },
     "warnings": {
       "type": "array",

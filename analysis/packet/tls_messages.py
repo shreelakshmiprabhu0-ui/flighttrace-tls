@@ -29,17 +29,32 @@ def parse_tls_records(data: bytes) -> list[dict]:
     return records
 
 
+def _contiguous_ranges(offsets: list[int]) -> list[list[int]]:
+    if not offsets:
+        return []
+    ranges = []
+    start = previous = offsets[0]
+    for offset in offsets[1:]:
+        if offset != previous + 1:
+            ranges.append([start, previous + 1])
+            start = offset
+        previous = offset
+    ranges.append([start, previous + 1])
+    return ranges
+
+
 def parse_handshake_messages(data: bytes) -> list[dict]:
-    # Collect payload bytes from plaintext handshake records while retaining
-    # their original TCP-stream offsets, allowing a conservative byte mapping.
+    """Parse plaintext handshake messages and retain exact payload-byte ranges.
+
+    ``stream_offset_ranges`` intentionally excludes intervening TLS record
+    headers when a handshake message spans multiple TLS records.
+    """
     handshake_bytes = bytearray()
     origin_offsets = []
     for record in parse_tls_records(data):
         if record["content_type"] != 22:
             continue
-        start = record["offset_start"] + 5
-        end = record["offset_end"]
-        for pos in range(start, end):
+        for pos in range(record["offset_start"] + 5, record["offset_end"]):
             handshake_bytes.append(data[pos])
             origin_offsets.append(pos)
 
@@ -51,11 +66,14 @@ def parse_handshake_messages(data: bytes) -> list[dict]:
         msg_end = cursor + 4 + msg_len
         if msg_end > len(handshake_bytes):
             break
+        offsets = origin_offsets[cursor:msg_end]
+        ranges = _contiguous_ranges(offsets)
         messages.append({
             "type_id": msg_type,
             "name": HANDSHAKE_TYPES.get(msg_type, f"HandshakeType_{msg_type}"),
-            "stream_offset_start": origin_offsets[cursor],
-            "stream_offset_end": origin_offsets[msg_end - 1] + 1,
+            "stream_offset_start": ranges[0][0],
+            "stream_offset_end": ranges[-1][1],
+            "stream_offset_ranges": ranges,
             "message_length": msg_len,
             "visibility": "plaintext",
             "hrr": msg_type == 2 and HRR_RANDOM in bytes(handshake_bytes[cursor + 4:msg_end]),

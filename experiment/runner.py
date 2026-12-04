@@ -16,6 +16,7 @@ import json
 import os
 import hashlib
 import platform
+import shutil
 import subprocess
 import signal
 import sys
@@ -97,6 +98,7 @@ def _git(args: List[str]) -> Optional[str]:
     try:
         res = subprocess.run(
             ["git", *args],
+            cwd=Path(__file__).resolve().parents[1],
             capture_output=True,
             text=True,
             check=True,
@@ -114,11 +116,58 @@ def _sha256_file(path: str) -> Optional[str]:
         return None
 
 
-def collect_environment(ex: Executor, openssl_bin: str) -> Dict[str, Any]:
-    def first_line(cmd: List[str]) -> str:
-        res = ex.run(cmd, check=False, timeout=10)
-        lines = (res.stdout or res.stderr).strip().splitlines()
-        return lines[0] if lines else "unknown"
+
+
+def _source_tree_fingerprint(root: str | Path = ".") -> Dict[str, Any]:
+    """Hash project source/configuration files, excluding generated run/output trees."""
+    base = Path(root).resolve()
+    excluded_dirs = {
+        ".git", ".pytest_cache", ".mypy_cache", ".ruff_cache", "__pycache__",
+        ".venv", "venv", "env", "data", "outputs", "reports", "build", "dist",
+    }
+    files = []
+    for path in base.rglob("*"):
+        try:
+            relative = path.relative_to(base)
+        except ValueError:
+            continue
+        if any(part in excluded_dirs for part in relative.parts):
+            continue
+        if path.is_file() and path.suffix != ".pyc":
+            files.append(path)
+
+    digest = hashlib.sha256()
+    for path in sorted(files, key=lambda item: item.relative_to(base).as_posix()):
+        relative = path.relative_to(base).as_posix().encode("utf-8")
+        content_digest = hashlib.sha256(path.read_bytes()).digest()
+        digest.update(len(relative).to_bytes(8, "big"))
+        digest.update(relative)
+        digest.update(content_digest)
+    return {"sha256": digest.hexdigest(), "file_count": len(files)}
+
+def collect_environment(ex: Executor, openssl_bin: str, *, require_openssl: bool = True) -> Dict[str, Any]:
+    def first_line(cmd: List[str], *, required: bool = False) -> str:
+        """Collect a tool version; fail closed for required executables."""
+        executable = cmd[0]
+        if not (Path(executable).is_file() or shutil.which(executable)):
+            message = f"required executable not found: {executable}"
+            if required:
+                raise RuntimeError(message)
+            return "unavailable:not_found_in_PATH"
+        try:
+            res = ex.run(cmd, check=False, timeout=10)
+            lines = (res.stdout or res.stderr).strip().splitlines()
+            if res.returncode == 0 and lines:
+                return lines[0]
+            detail = (res.stderr or res.stdout).strip().splitlines()
+            message = f"version command failed for {executable}: exit {res.returncode}: {detail[0] if detail else 'no version output'}"
+            if required:
+                raise RuntimeError(message)
+            return f"unavailable:exit_{res.returncode}:{detail[0] if detail else 'no_version_output'}"
+        except (OSError, PermissionError, subprocess.SubprocessError) as exc:
+            if required:
+                raise RuntimeError(f"required executable failed: {executable}: {exc}") from exc
+            return f"unavailable:{type(exc).__name__}:{exc}"
 
     os_name = f"{platform.system()} {platform.release()}"  # no subprocess (platform.platform() may call `file`)
     try:
@@ -128,27 +177,30 @@ def collect_environment(ex: Executor, openssl_bin: str) -> Dict[str, Any]:
     except OSError:
         pass
 
+    git_status = _git(["status", "--porcelain", "--untracked-files=all"])
+    project_root = Path(__file__).resolve().parents[1]
+    source_tree = _source_tree_fingerprint(project_root)
+
     return {
         "os": os_name,
         "kernel": platform.release(),
         "machine": platform.machine(),
         "openssl_binary": openssl_bin,
-        "openssl_version": first_line([openssl_bin, "version"]),
+        "openssl_version": first_line([openssl_bin, "version"], required=require_openssl),
         "tshark_version": first_line(["tshark", "--version"]),
         "tcpdump_version": first_line(["tcpdump", "--version"]),
         "iproute2_version": first_line(["ip", "-V"]),
         "python_version": platform.python_version(),
         "git_commit": _git(["rev-parse", "HEAD"]),
-        "git_dirty": (
-            None
-            if _git(["status", "--porcelain", "--untracked-files=no"]) is None
-            else bool(_git(["status", "--porcelain", "--untracked-files=no"]))
-        ),
+        # Include untracked source files: they can affect a run just as modified files do.
+        "git_dirty": None if git_status is None else bool(git_status),
+        "source_tree_sha256": source_tree["sha256"],
+        "source_tree_file_count": source_tree["file_count"],
         "config_sha256": {
-            "experiment": _sha256_file("configs/experiment.yaml"),
-            "primary_matrix": _sha256_file("configs/primary_matrix.yaml"),
-            "directional_loss": _sha256_file("configs/directional_loss.yaml"),
-            "tls_profiles_py": _sha256_file("tls/profiles.py"),
+            "experiment": _sha256_file(project_root / "configs/experiment.yaml"),
+            "primary_matrix": _sha256_file(project_root / "configs/primary_matrix.yaml"),
+            "directional_loss": _sha256_file(project_root / "configs/directional_loss.yaml"),
+            "tls_profiles_py": _sha256_file(project_root / "tls/profiles.py"),
         },
         "note": "Person 2's adapter should also report exact OpenSSL/provider versions in tls_validation.",
     }
@@ -205,8 +257,8 @@ def execute_run(
 ) -> Dict[str, Any]:
     """Execute one run and return its manifest (also written to disk unless dry_run).
 
-    ``provenance`` (see experiment/provenance.py) is stored in the manifest so a run can be
-    traced to the git commit and config files that produced it.
+    ``provenance`` is stored in the manifest so a run can be traced to the git
+    commit, source-tree fingerprint and selected configuration files that produced it.
     """
     validate_run_config(run_config)
     ex = executor or Executor(dry_run=dry_run)
@@ -258,7 +310,7 @@ def execute_run(
 
     try:
         with sigterm_as_interrupt():
-            environment = collect_environment(ex, openssl_bin)
+            environment = collect_environment(ex, openssl_bin, require_openssl=not dry_run)
 
             if use_net:
                 if not dry_run:
@@ -373,6 +425,8 @@ def execute_run(
                     cap.stop()
                 except BaseException as exc:
                     errors.append(f"capture stop failed ({cap.label}): {exc}")
+                    if status == "completed":
+                        status = "error"
 
             if net is not None:
                 try:
@@ -383,6 +437,8 @@ def execute_run(
                 td = net.teardown()
                 if td:
                     errors.extend(f"teardown: {e}" for e in td)
+                    if status == "completed":
+                        status = "error"
                     warnings.append(
                         "teardown_incomplete: run `python scripts/check_environment.py --cleanup`"
                     )
@@ -400,21 +456,31 @@ def execute_run(
             artifacts[key] = fname if (run_dir / fname).is_file() else None
 
         if use_net:
-            have = all(c.exists() for c in captures) and len(captures) == 2
-            lost = {c.label: c.incomplete() for c in captures if c.incomplete()}
+            have = len(captures) == 2 and all(c.exists() for c in captures)
+            lost = {}
+            for capture in captures:
+                reason = capture.incomplete()
+                if reason:
+                    lost[capture.label] = reason
             evidence["capture_stats"] = {c.label: c.stats for c in captures}
+            evidence["capture_stop_errors"] = {
+                c.label: c.stop_error for c in captures if c.stop_error
+            }
             capture_status = "complete" if (have and not lost) else "incomplete"
 
             if status == "completed" and not have:
                 status = "error"
-                errors.append("capture_missing: client.pcap and/or server.pcap absent or empty")
-            elif status == "completed" and lost:
+                errors.append("capture_missing_or_invalid: client.pcap and/or server.pcap lacks a valid packet record")
+            if status == "completed" and lost:
                 status = "error"
                 errors.append(f"capture_incomplete: {lost}")
 
         for key in ("client_log", "server_log", "tls_keylog"):
             if status == "completed" and artifacts[key] is None:
                 warnings.append(f"artifact_missing:{ARTIFACT_NAMES[key]}")
+
+        if status == "completed" and errors:
+            status = "error"
 
         if status == "completed" and not tls_result:
             status = "error"

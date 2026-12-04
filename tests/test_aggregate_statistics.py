@@ -14,7 +14,8 @@ def test_latency_not_reported_without_real_measurements():
                       "retransmission_count":0,"retransmitted_bytes_unique":0,"duplicate_ack_candidate_count":0}])
     out=summarise_by_condition(df).iloc[0]
     assert pd.isna(out['latency_median_ms'])
-    assert out['latency_p95_status']=='not_reported_n_lt_20'
+    assert out['latency_p95_status'] == 'not_measured'
+    assert out['latency_p99_status'] == 'not_measured'
 
 
 def test_holm_is_monotonic_in_sorted_p_values():
