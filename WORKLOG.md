@@ -33,3 +33,12 @@
 - Direction check (dir-v2, 3% loss, netem counters): client_to_server 48 runs -> c2s drops=25, s2c drops=0;
   server_to_client 48 runs -> c2s drops=0, s2c drops=21. Loss is applied only in the intended direction.
   PCAP-based confirmation of direction is still with Person 3 (capture-point deduplication).
+
+## Status note (December 2026)
+
+This file's November environment and pilot notes are historical records, not the
+final campaign report. The final campaign status and analysis limitations are
+summarized in the root README and the December update in `experiment/WORKLOG.md`.
+Use each final run's manifest and the final batch inventories as the authoritative
+source for per-run environment, status, and evidence. Do not use pilot datasets
+as final research results.

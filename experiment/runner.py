@@ -16,6 +16,7 @@ import json
 import os
 import hashlib
 import platform
+import shutil
 import subprocess
 import signal
 import sys
@@ -114,11 +115,29 @@ def _sha256_file(path: str) -> Optional[str]:
         return None
 
 
-def collect_environment(ex: Executor, openssl_bin: str) -> Dict[str, Any]:
-    def first_line(cmd: List[str]) -> str:
-        res = ex.run(cmd, check=False, timeout=10)
-        lines = (res.stdout or res.stderr).strip().splitlines()
-        return lines[0] if lines else "unknown"
+def collect_environment(ex: Executor, openssl_bin: str, *, require_openssl: bool = True) -> Dict[str, Any]:
+    def first_line(cmd: List[str], *, required: bool = False) -> str:
+        """Collect a tool version; fail closed for required executables."""
+        executable = cmd[0]
+        if not (Path(executable).is_file() or shutil.which(executable)):
+            message = f"required executable not found: {executable}"
+            if required:
+                raise RuntimeError(message)
+            return "unavailable:not_found_in_PATH"
+        try:
+            res = ex.run(cmd, check=False, timeout=10)
+            lines = (res.stdout or res.stderr).strip().splitlines()
+            if res.returncode == 0 and lines:
+                return lines[0]
+            detail = (res.stderr or res.stdout).strip().splitlines()
+            message = f"version command failed for {executable}: exit {res.returncode}: {detail[0] if detail else 'no version output'}"
+            if required:
+                raise RuntimeError(message)
+            return f"unavailable:exit_{res.returncode}:{detail[0] if detail else 'no_version_output'}"
+        except (OSError, PermissionError, subprocess.SubprocessError) as exc:
+            if required:
+                raise RuntimeError(f"required executable failed: {executable}: {exc}") from exc
+            return f"unavailable:{type(exc).__name__}:{exc}"
 
     os_name = f"{platform.system()} {platform.release()}"  # no subprocess (platform.platform() may call `file`)
     try:
@@ -133,7 +152,7 @@ def collect_environment(ex: Executor, openssl_bin: str) -> Dict[str, Any]:
         "kernel": platform.release(),
         "machine": platform.machine(),
         "openssl_binary": openssl_bin,
-        "openssl_version": first_line([openssl_bin, "version"]),
+        "openssl_version": first_line([openssl_bin, "version"], required=require_openssl),
         "tshark_version": first_line(["tshark", "--version"]),
         "tcpdump_version": first_line(["tcpdump", "--version"]),
         "iproute2_version": first_line(["ip", "-V"]),
@@ -258,7 +277,7 @@ def execute_run(
 
     try:
         with sigterm_as_interrupt():
-            environment = collect_environment(ex, openssl_bin)
+            environment = collect_environment(ex, openssl_bin, require_openssl=not dry_run)
 
             if use_net:
                 if not dry_run:

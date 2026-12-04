@@ -52,6 +52,8 @@ class FakeExecutor(Executor):
             if check:
                 raise CommandError(cmd, 1, "simulated failure")
             return CommandResult(cmd, 1, "", "simulated failure")
+        if cmd and cmd[0] == "openssl" and "version" in cmd:
+            return CommandResult(cmd, 0, "OpenSSL 3.0.0 test fixture\n", "")
         return CommandResult(cmd, 0, "", "")
 
     def popen(self, cmd, stderr_path=None) -> ManagedProcess:

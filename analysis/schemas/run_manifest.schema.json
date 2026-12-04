@@ -29,6 +29,7 @@
     },
     "status": {
       "enum": [
+        "running",
         "completed",
         "error",
         "interrupted"
@@ -128,21 +129,79 @@
       "type": "object",
       "properties": {
         "passed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "skipped": {
           "type": "boolean"
         },
-        "ping_avg_ms": {
-          "type": "number"
+        "target": {
+          "type": "string"
         },
-        "ping_max_ms": {
-          "type": "number"
-        },
-        "ping_sd_ms": {
-          "type": "number"
+        "probes_requested": {
+          "type": "integer",
+          "minimum": 1
         },
         "warmup_pings_discarded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "expected_measurement_samples": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "samples": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reply_ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "packet_loss_percent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "min_reply_ratio": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "ping_avg_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "ping_max_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "ping_sd_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_allowed_ms": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "max_sd_allowed_ms": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "ping_command_returncode": {
           "type": "integer"
+        },
+        "netem_applied_after_quality_check": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
         }
-      }
+      },
+      "additionalProperties": true
     },
     "network": {
       "type": "object",

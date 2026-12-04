@@ -1,6 +1,8 @@
 """TCP flow grouping, endpoint direction and conservative byte-stream reconstruction."""
 from collections import defaultdict
 
+from .retransmissions import unwrap_sequence
+
 
 def endpoint(packet: dict, side: str) -> tuple[str, int]:
     return packet[f"{side}_ip"], packet[f"{side}_port"]
@@ -20,7 +22,6 @@ def group_flows(packets: list[dict]) -> dict:
 
 
 def find_client_endpoint(packets: list[dict]):
-    # SYN without ACK is the strongest simple client-role signal.
     for packet in sorted(packets, key=lambda p: p["timestamp"]):
         if packet["syn"] and not packet["ack_flag"]:
             return endpoint(packet, "src")
@@ -39,30 +40,41 @@ def direction(packet: dict, client_endpoint) -> str:
 
 
 def reassemble_payload(packets: list[dict]) -> dict:
-    """Reassemble first-seen TCP payload bytes using relative sequence offsets.
+    """First-seen TCP byte stream with gaps and 32-bit sequence wraparound handled.
 
-    This deliberately reports gaps. It is suitable for short lab captures but is
-    not a replacement for a full TCP implementation (e.g. sequence wraparound).
+    This remains a limited lab reassembler: it does not implement every TCP
+    overlap policy, connection incarnation, or out-of-window validation rule.
     """
     payload_packets = sorted(
         (p for p in packets if p["payload_length"] > 0),
         key=lambda p: (p["timestamp"], p["packet_number"]),
     )
     if not payload_packets:
-        return {"base_seq": None, "data": b"", "segments": [], "gaps": []}
+        return {"base_seq": None, "sequence_origin_offset": 0,
+                "data": b"", "segments": [], "gaps": []}
 
-    base = payload_packets[0]["seq"]
+    base = int(payload_packets[0]["seq"])
+    raw_segments = []
+    min_offset = 0
+    for p in payload_packets:
+        start = unwrap_sequence(int(p["seq"]), base) - base
+        end = start + int(p["payload_length"])
+        min_offset = min(min_offset, start)
+        raw_segments.append((p, start, end))
+
     byte_map = {}
     segments = []
-    for p in payload_packets:
-        start = p["seq"] - base
-        end = start + p["payload_length"]
+    for p, start, end in raw_segments:
+        shifted_start, shifted_end = start - min_offset, end - min_offset
         for i, value in enumerate(p["payload"]):
-            byte_map.setdefault(start + i, value)
+            byte_map.setdefault(shifted_start + i, value)
         segments.append({
-            "seq_start": p["seq"], "seq_end": p["seq"] + p["payload_length"],
-            "stream_start": start, "stream_end": end,
-            "packet_number": p["packet_number"], "capture_point": p["capture_point"],
+            "seq_start": int(p["seq"]),
+            "seq_end": (int(p["seq"]) + int(p["payload_length"])) % (1 << 32),
+            "stream_start": shifted_start,
+            "stream_end": shifted_end,
+            "packet_number": p["packet_number"],
+            "capture_point": p["capture_point"],
             "timestamp": p["timestamp"],
         })
 
@@ -83,4 +95,10 @@ def reassemble_payload(packets: list[dict]) -> dict:
     if gap_start is not None:
         gaps.append([gap_start, max_offset + 1])
 
-    return {"base_seq": base, "data": bytes(data), "segments": segments, "gaps": gaps}
+    return {
+        "base_seq": base,
+        "sequence_origin_offset": min_offset,
+        "data": bytes(data),
+        "segments": segments,
+        "gaps": gaps,
+    }

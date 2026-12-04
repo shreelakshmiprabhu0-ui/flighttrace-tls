@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
 import pandas as pd
@@ -9,7 +10,7 @@ import pandas as pd
 from analysis.aggregate.loader import build_dataset
 from analysis.aggregate.statistics import summarise_by_condition
 from analysis.aggregate.comparisons import compare_groups
-from .tables import write_table
+from .tables import write_table, markdown_table
 from .plots import make_plots
 
 
@@ -66,45 +67,116 @@ def generate_report(
         item["disposition"].startswith("excluded")
         for item in built["inventory"]
     )
+    environment_overrides = sum(
+        "environment_gate" in item.get("overrides", "").split("; ")
+        for item in built["inventory"]
+    )
+    tls_overrides = sum(
+        "tls_validation_gate" in item.get("overrides", "").split("; ")
+        for item in built["inventory"]
+    )
 
     dataset_counts = (
         df["dataset"].value_counts().to_dict()
         if not df.empty and "dataset" in df else {}
     )
 
+    # Supplementary TShark evidence is read from the supplied data roots; never hardcode it.
+    tshark_summary = None
+    tshark_summary_path = None
+    summary_candidates = sorted({
+        Path(root).parent / "tls_analysis" / "batch_summary.json"
+        for root in roots
+    })
+    existing_summaries = [candidate for candidate in summary_candidates if candidate.is_file()]
+    if len(existing_summaries) == 1:
+        candidate = existing_summaries[0]
+        try:
+            value = json.loads(candidate.read_text(encoding="utf-8"))
+            if isinstance(value, dict):
+                tshark_summary, tshark_summary_path = value, candidate
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    root_lines = "\n".join(f"- `{Path(root)}`" for root in roots)
+    if tshark_summary is None:
+        if len(existing_summaries) > 1:
+            tshark_section = "Multiple TShark batch summaries were found for the supplied roots; no single summary was selected. TShark coverage is not asserted."
+        else:
+            tshark_section = "No valid TShark batch summary was found alongside the supplied run roots; TShark coverage is not asserted."
+    else:
+        inventory_ids = {str(item.get("run_id")) for item in built["inventory"]}
+        accepted_records = tshark_summary.get("accepted", [])
+        analyzed_records = tshark_summary.get("analyzed", [])
+        failed_records = tshark_summary.get("failed", [])
+
+        def record_ids(records):
+            if not isinstance(records, list):
+                return set()
+            return {
+                str(item.get("run_id")) for item in records
+                if isinstance(item, dict) and item.get("run_id") is not None
+            }
+
+        accepted_ids = record_ids(accepted_records)
+        analyzed_ids = record_ids(analyzed_records)
+        failed_ids = record_ids(failed_records)
+        matched_ids = accepted_ids & inventory_ids
+        unknown_ids = accepted_ids - inventory_ids
+        count_checks = []
+        for field, records in (
+            ("accepted_runs", accepted_records),
+            ("successfully_analyzed_runs", analyzed_records),
+            ("analysis_failed_runs", failed_records),
+        ):
+            declared = tshark_summary.get(field)
+            if isinstance(records, list) and isinstance(declared, int) and declared != len(records):
+                count_checks.append(f"{field}={declared} but list contains {len(records)}")
+        consistency_line = (
+            "- Summary count consistency: MISMATCH — " + "; ".join(count_checks)
+            if count_checks else "- Summary count consistency: declared counts match record-list lengths"
+        )
+        tshark_section = (
+            f"TShark batch summary: `{tshark_summary_path}`\n\n"
+            f"- Discovered: `{tshark_summary.get('discovered_runs', 'not reported')}`\n"
+            f"- Accepted: `{tshark_summary.get('accepted_runs', 'not reported')}`\n"
+            f"- Successfully analyzed: `{tshark_summary.get('successfully_analyzed_runs', 'not reported')}`\n"
+            f"- Analysis failures: `{tshark_summary.get('analysis_failed_runs', 'not reported')}`\n"
+            f"- Excluded: `{tshark_summary.get('excluded_runs', 'not reported')}`\n"
+            f"- Accepted run IDs matching supplied inventory: `{len(matched_ids)} of {len(accepted_ids)}`\n"
+            f"- Accepted run IDs absent from supplied inventory: `{len(unknown_ids)}`\n"
+            f"- Analyzed run IDs represented in summary: `{len(analyzed_ids)}`\n"
+            f"- Failed run IDs represented in summary: `{len(failed_ids)}`\n"
+            f"{consistency_line}"
+        )
+
     report = f"""# FlightTrace TLS Experiment Results
 
 ## Dataset summary
 
-- Primary run root: `data/final_primary`
-- Directional run root: `data/final_directional`
+### Supplied run roots
+
+{root_lines}
+
 - Included runs: {included}
 - Successful and validated handshakes: {successful}
-- Excluded runs: {excluded}
+- Excluded candidate directories: {excluded}
 - Handshake-duration observations: {latency_n}
+- Environment-gate overrides used: {environment_overrides}
+- TLS-validation overrides used: {tls_overrides}
 
 ### Included runs by dataset
 
 {chr(10).join(f"- {name}: {count}" for name, count in dataset_counts.items())}
 
-## TLS validation evidence
+## Supplementary TShark evidence
 
-TShark-assisted TLS dissection was successful for 118 of the 120
-accepted experiments. Two endpoint capture-visibility exceptions
-were observed:
+{tshark_section}
 
-1. `final-primary__C3_X25519MLKEM768_direct_loss1_both__r0004`:
-   the client capture showed only ClientHello, while the server capture
-   exposed the later handshake messages.
-
-2. `final-primary__C4_X25519MLKEM768_forced_hrr_loss1_both__r0002`:
-   the server capture did not show the second ClientHello, although
-   the client capture showed both ClientHellos and HRR.
-
-These observations do not establish that either TLS experiment failed.
-Both runs passed their original experiment validation gates.
-The exceptions are retained as limitations of supplementary
-endpoint-level TLS visibility.
+TShark dissection success is separate from original experiment TLS validation.
+It does not retroactively determine whether an experiment passed its original
+validation gate. TShark failures and endpoint visibility exceptions must be
+reviewed at run level and must not be counted as successful dissections.
 
 ## Interpretation and limitations
 
@@ -118,6 +190,8 @@ connection and are not necessarily limited to the TLS handshake.
 TLS 1.3 encrypted handshake messages may remain unmapped.
 
 Missing capture or evidence values remain null rather than zero.
+Runs included through explicit gate overrides are counted above and are not
+part of the default accepted dataset unless the corresponding CLI option was used.
 The packet-analysis pipeline does not establish RACK, TLP or RTO
 attribution from packet captures alone.
 
@@ -130,11 +204,11 @@ not be interpreted as definitive evidence of generalisable effects.
 
 ## Condition summary
 
-{summary.to_markdown(index=False) if not summary.empty else 'No included runs available.'}
+{markdown_table(summary) if not summary.empty else 'No included runs available.'}
 
 ## Pairwise comparisons
 
-{comparisons.to_markdown(index=False) if not comparisons.empty else 'No comparisons available.'}
+{markdown_table(comparisons) if not comparisons.empty else 'No comparisons available.'}
 
 ## Figures
 

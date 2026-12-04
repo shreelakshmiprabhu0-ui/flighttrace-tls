@@ -94,3 +94,22 @@ cat >> experiment/WORKLOG.md
 ### Directional pilot (pilot-dir)
 - 16 runs (C1-C4 x client_to_server / server_to_client at 3% loss x 2 repeats): 16 of 16 completed.
 - Checked packets sent vs received per direction from the two PCAPs: no packets were lost in the unconfigured direction in any run.
+
+## Final research dataset status (December 2026)
+
+The entries above describe the earlier development and pilot phase; their
+"Remaining work" lists are historical and are not the current project status.
+The final campaign was reported separately as 120 accepted runs: 80 primary and
+40 directional, with one environment-quality failure retained as excluded
+rather than accepted. Supplementary TShark analysis reported 118 successful
+analyses and two analysis failures caused by endpoint capture-visibility
+validation. The original experiment TLS validation results remain distinct
+from supplementary TShark dissection results.
+
+Current analysis limitations must be respected: no real TLS handshake-duration
+metric is emitted; retransmission observations are packet-level candidates;
+duplicate ACK observations are heuristic; and retransmission-to-TLS mapping is
+limited to observed byte-range overlap with plaintext handshake bytes. Do not
+claim RACK/TLP/RTO attribution or handshake-latency effects from these outputs.
+The per-run manifests and final batch inventories are authoritative for exact
+software versions, run status, and inclusion/exclusion decisions.

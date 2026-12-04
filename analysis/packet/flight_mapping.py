@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .pcap_reader import read_run_captures
 from .tcp_streams import group_flows, find_client_endpoint, direction, reassemble_payload
-from .retransmissions import analyse_directional_packets
+from .retransmissions import analyse_directional_packets, unwrap_sequence
 from .tls_messages import parse_handshake_messages
 
 
@@ -26,6 +26,42 @@ def _capture_for_sender(direction_name: str) -> str | None:
     # same delivered packet again at the receiver capture point.
     return {"client_to_server": "client", "server_to_client": "server"}.get(direction_name)
 
+
+
+def _map_retransmitted_ranges_to_messages(obs: dict, stream: dict, messages: list[dict]) -> list[dict]:
+    """Intersect retransmitted TCP byte ranges with exact plaintext TLS bytes."""
+    if stream.get("base_seq") is None:
+        return []
+    packet_overlaps = []
+    for seq_left, seq_right in obs.get("overlap_ranges", []):
+        base_seq = int(stream["base_seq"])
+        origin_offset = int(stream.get("sequence_origin_offset", 0))
+
+        unwrapped_left = unwrap_sequence(int(seq_left), base_seq)
+        unwrapped_right = unwrap_sequence(int(seq_right), base_seq)
+
+        rel_left = unwrapped_left - base_seq - origin_offset
+        rel_right = unwrapped_right - base_seq - origin_offset
+        if rel_left < rel_right:
+            packet_overlaps.append((rel_left, rel_right))
+
+    overlaps = []
+    for msg in messages:
+        message_ranges = msg.get("stream_offset_ranges") or [[
+            msg["stream_offset_start"], msg["stream_offset_end"]
+        ]]
+        for packet_left, packet_right in packet_overlaps:
+            for msg_left, msg_right in message_ranges:
+                left = max(packet_left, msg_left)
+                right = min(packet_right, msg_right)
+                if left < right:
+                    overlaps.append({
+                        "tls_message": msg["name"],
+                        "overlap_stream_offsets": [left, right],
+                        "mapping_status": "retransmitted_bytes_overlap_plaintext_handshake_bytes",
+                        "confidence": "limited",
+                    })
+    return overlaps
 
 def analyse_capture(run_dir: str | Path) -> dict:
     """Return JSON-serialisable packet/TLS analysis for one Person 1 run folder."""
@@ -92,39 +128,20 @@ def analyse_capture(run_dir: str | Path) -> dict:
                 msg.update({"flow_id": flow_index, "direction": direction_name})
             all_tls_messages.extend(messages)
 
-            mapped_packet_numbers = set()
             for obs in retrans["observations"]:
-                # Convert sequence values to stream-relative byte offsets.
-                if stream["base_seq"] is None:
-                    continue
-                rel_start = obs["seq_start"] - stream["base_seq"]
-                rel_end = obs["seq_end"] - stream["base_seq"]
-                overlaps = []
-                for msg in messages:
-                    left = max(rel_start, msg["stream_offset_start"])
-                    right = min(rel_end, msg["stream_offset_end"])
-                    if left < right:
-                        overlaps.append({
-                            "tls_message": msg["name"],
-                            "overlap_stream_offsets": [left, right],
-                            "mapping_status": "overlaps_plaintext_handshake_message",
-                            "confidence": "limited",
-                        })
+                overlaps = _map_retransmitted_ranges_to_messages(obs, stream, messages)
+                identity = {
+                    "flow_id": flow_index,
+                    "direction": direction_name,
+                    "retransmission_packet_number": obs["packet_number"],
+                }
                 if overlaps:
-                    mapped_packet_numbers.add(obs["packet_number"])
-                    all_mappings.append({
-                        "flow_id": flow_index,
-                        "direction": direction_name,
-                        "retransmission_packet_number": obs["packet_number"],
-                        "mappings": overlaps,
-                    })
+                    all_mappings.append({**identity, "mappings": overlaps})
                 else:
                     all_unmapped.append({
-                        "flow_id": flow_index,
-                        "direction": direction_name,
-                        "retransmission_packet_number": obs["packet_number"],
+                        **identity,
                         "mapping_status": "unmapped",
-                        "reason": "No overlapping plaintext TLS handshake message offset was established.",
+                        "reason": "No retransmitted overlap bytes intersected a parsed plaintext TLS handshake-message byte range.",
                     })
 
             flow_summary["directions"][direction_name] = {
@@ -181,18 +198,18 @@ def analyse_capture(run_dir: str | Path) -> dict:
             "messages": all_tls_messages,
         },
         "mapping": {
-            "method": "sender_endpoint_capture_tcp_sequence_to_reassembled_stream_offsets",
+            "method": "sender_capture_retransmitted_overlap_ranges_to_exact_plaintext_handshake_byte_ranges",
             "mapped_retransmissions": all_mappings,
             "unmapped_retransmissions": all_unmapped,
         },
         "flows": flow_results,
         "warnings": warnings + list(manifest.get("warnings", [])),
         "limitations": [
-            "TCP sequence wraparound and every possible out-of-order overlap case are not fully normalized.",
+            "TCP serial-number wraparound is normalized within the 32-bit half-window; this is not a complete TCP implementation.",
             "Duplicate ACK classification is heuristic.",
             "A retransmission candidate does not identify RACK, TLP, or RTO as its cause.",
             "Encrypted TLS 1.3 handshake messages require key-log-assisted dissection.",
-            "Mapping confidence is limited to byte-range overlap with a parsed plaintext TLS message.",
+            "Mapping confidence is limited to retransmitted-byte overlap with parsed plaintext TLS message bytes; encrypted TLS 1.3 handshake messages remain unavailable to this parser.",
         ],
     }
     return result
